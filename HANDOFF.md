@@ -8,6 +8,8 @@ The owner is not a programmer: talk to them in Italian, plainly. They test on a 
 - The repo never contains game code or data. `work/` and `game/` are gitignored. Built VPKs are sent to the owner
   directly, never committed. Ask before uploading any release.
 - Commit and push after every change (branch `claude/pmw2-port`), so work survives an interrupted session.
+- Every change also goes into this file (state, next steps, anything a new session must know), not only into
+  `STATUS.md`: the owner may switch to another agent at any time.
 - Keep `STATUS.md` honest: say what was measured on the Vita and what only on the PC test build.
 - Performance targets: 30 FPS locked to vblank, 444 MHz CPU, 166 MHz GPU, 960x544, widescreen.
 
@@ -54,8 +56,17 @@ Vita detail: r9/r10 are reserved global registers for translated code; native li
 callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_ogg.c).
 
 ## State and next steps (December 2026)
-- Menu: 30 FPS locked on the Vita with the render thread (test 12). Levels: ~8-13 FPS before the render thread;
-  test 13 (render thread with texture copies, fixing a crash at level start) not yet reported.
+- Menu: 30 FPS locked on the Vita with the render thread (test 12). Levels: ~8-13 FPS before the render thread.
+- Render-thread crashes at level start, fixed one after the other:
+  - test 12: the render thread read texture memory the game was freeing while loading -> textures now travel
+    as commands with a copy of their data (`CMD_TEX`); the render thread reads no game memory at all;
+  - test 13 (dump: `realloc` returned NULL in `arena_reserve`): while loading, the game draws for seconds without
+    a flip and the command list grew until memory ran out -> past 8 MB the list is handed over mid-frame
+    (`maybe_flush`/`handoff`); checked on PC with a 64 KB threshold.
+- Test 14 (VPK with the fix above) sent, not yet reported. If it still fails, the file `ux0:data/pmw2/nothread`
+  puts the renderer back on the game thread (one core), to tell threading bugs from others.
+- Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
+  still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
 - Next: per-function profiling inside a level on the Vita (sample the game thread's current function, e.g. from
   the watchdog's indirect-call ring or a timer-based sampler), then rewrite the hottest functions natively
   (x87 math emulated with doubles is slow; the game skins characters on the CPU every frame).
