@@ -105,6 +105,18 @@ static void game_main(void) {
     setup_thread();
     host_port_thread_register(0);
     host_port_watchdog_start();
+    {   /* settings.cfg (written by the PC game's setup tool): without it the game skips its [display] section.
+         * Created with the graphics detail at its lowest (setup: "Dettaglio grafico" = low) for the Vita's CPU;
+         * an existing file (copied from the PC, or edited) is kept as it is. */
+        char path[600];
+        snprintf(path, sizeof path, "%s/settings.cfg", host_os_game_dir());
+        int dir; int64_t sz;
+        if (host_os_stat(path, &dir, &sz) != 0) {
+            intptr_t f = host_os_open(path, HOST_OPEN_WRITE | HOST_OPEN_CREATE | HOST_OPEN_TRUNC);
+            if (f >= 0) { static const char cfg[] = "[display]\r\ndetail=0\r\n"; host_os_write(f, cfg, sizeof cfg - 1); host_os_close(f); }
+            host_log("settings.cfg created: [display] detail=0 (lowest graphics detail)");
+        }
+    }
     host_log("patch.dll init (memory pool)...");
     host_call_guest(PMW2_PATCH_INIT, 0, NULL);
     host_log("Lancement du point d'entrée traduit...\n");

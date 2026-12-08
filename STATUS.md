@@ -51,6 +51,9 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   tradotta -> aggiunta come seme (work/seeds.txt: 0x1101970, 0x004A5308, 0x00502AA0), 10.141 funzioni.
 - Striscia nera in alto ai lati (16:9): riprodotta su PC a 960x544 (PMW2_WIDE=1); il cielo non copre gli angoli col
   fix widescreen. Fantasma mancante nel menu: da capire.
+- Dettaglio grafico (setup del PC, "Dettaglio grafico"): il gioco lo legge da settings.cfg, [display] detail
+  (0 basso, 1 medio = predefinito), solo se il file esiste. Il runtime lo crea con detail=0 se manca
+  (ux0:data/pmw2/settings.cfg); un file già presente non viene toccato. Effetto nei livelli: da misurare.
 3. Renderer su un secondo core: in corso.
 
 ## Verificato solo nel cloud
