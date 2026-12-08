@@ -27,6 +27,13 @@ SETS = {
                    "IDirect3DVertexBuffer8", "IDirect3DIndexBuffer8", "IDirect3DSwapChain8"],
     },
 }
+# Direct3D 9 for PMW2 (runtime/pmw2/host_d3d9.c)
+SETS["d3d9"] = {
+    "d3d9.h": ["IDirect3D9", "IDirect3DDevice9", "IDirect3DTexture9", "IDirect3DCubeTexture9", "IDirect3DVolumeTexture9",
+               "IDirect3DSurface9", "IDirect3DVolume9", "IDirect3DVertexBuffer9", "IDirect3DIndexBuffer9",
+               "IDirect3DSwapChain9", "IDirect3DVertexShader9", "IDirect3DPixelShader9",
+               "IDirect3DVertexDeclaration9", "IDirect3DStateBlock9", "IDirect3DQuery9"],
+}
 WANTED = SETS["dmusic"]
 
 IFACE_RE = re.compile(r"DECLARE_INTERFACE_(?:IID_)?\(\s*(\w+)\s*,\s*(\w+)\s*(?:,\s*\"[^\"]*\")?\s*\)\s*\{(.*?)\n\};", re.S)

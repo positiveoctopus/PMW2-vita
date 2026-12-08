@@ -1436,7 +1436,7 @@ void xbox_GuestCpuPreempt(uint32_t va);
     if (_fn) { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_RESOLVED); \
                RECOMP_ABI_CALL(_va, _fn); } \
     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
-           recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; } \
+           g_icall_fail_site = (site); recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; } \
 } while(0)
 
 /* Caller cleanup: a failed call pops only its return address. */
@@ -1467,6 +1467,7 @@ void xbox_GuestCpuPreempt(uint32_t va);
  * (icall_sites.dump), which is what lets the lifter guard a site with direct
  * calls on the next generation. Everything else is RECOMP_ICALL_SAFE.
  */
+extern uint32_t g_icall_fail_site;
 #define RECOMP_ICALL_SAFE_AT(xbox_va, saved_esp, site) do { \
     uint32_t _va = (uint32_t)(xbox_va); \
     g_icall_trace[g_icall_trace_idx & (ICALL_TRACE_SIZE-1)] = _va; \
@@ -1483,7 +1484,7 @@ void xbox_GuestCpuPreempt(uint32_t va);
     if (_fn) { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_RESOLVED); \
                RECOMP_ABI_CALL(_va, _fn); } \
     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
-           recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; } \
+           g_icall_fail_site = (site); recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; } \
 } while(0)
 
 /* Caller cleanup: a failed call pops only its return address. */

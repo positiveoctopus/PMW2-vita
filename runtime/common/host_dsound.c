@@ -334,9 +334,10 @@ static void sb_QueryInterface(void) {
         uint32_t host_dsound_3dbuffer_object(void);
         MEM32(ARG(2)) = host_dsound_3dbuffer_object();
         STDCALL_RET(3, DS_OK);
-    } else if (d1 == 0x279AFA84u) {                         /* écouteur 3D : via DirectMusic seulement */
-        MEM32(ARG(2)) = 0;
-        STDCALL_RET(3, E_NOINTERFACE_);
+    } else if (d1 == 0x279AFA84u) {                         /* IDirectSound3DListener: accepted, no effect */
+        uint32_t host_dsound_listener_object(void);
+        MEM32(ARG(2)) = host_dsound_listener_object();
+        STDCALL_RET(3, DS_OK);
     } else {                                                /* IDirectSoundBuffer(8), IUnknown */
         host_lock_enter(s_lock); BUF(ARG(0))->refs++; host_lock_leave(s_lock);
         MEM32(ARG(2)) = ARG(0);

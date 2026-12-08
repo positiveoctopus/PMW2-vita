@@ -83,3 +83,25 @@ uint32_t host_dsound_3dbuffer_object(void) { return host_com_object("IDirectSoun
 /* Frames presented (Present of the D3D9 device; 0 until the device exists). */
 volatile uint32_t g_host_frames;
 uint32_t host_frame_count(void) { return g_host_frames; }
+
+/* ---- IDirectSound3DListener: accepted and ignored (2D mix for now). ---- */
+DS3D(GetDistanceFactor, 2, if (ARG(1)) MEM32(ARG(1)) = 0x3F800000u)
+DS3D(GetDopplerFactor, 2, if (ARG(1)) MEM32(ARG(1)) = 0x3F800000u)
+DS3D(GetOrientation, 3, if (ARG(1)) memset(G2H(ARG(1)), 0, 12); if (ARG(2)) memset(G2H(ARG(2)), 0, 12))
+DS3D(GetRolloffFactor, 2, if (ARG(1)) MEM32(ARG(1)) = 0x3F800000u)
+DS3D(SetDistanceFactor, 3, )
+DS3D(SetDopplerFactor, 3, )
+DS3D(SetOrientation, 8, )
+DS3D(SetRolloffFactor, 3, )
+DS3D(CommitDeferredSettings, 1, )
+DS3D(GetAllParametersL, 2, )
+DS3D(SetAllParametersL, 3, )
+#define M(n) {#n, b3_##n}
+static const HostShim s_l3[] = {
+    M(QueryInterface), M(AddRef), M(Release), {"GetAllParameters", b3_GetAllParametersL}, M(GetDistanceFactor),
+    M(GetDopplerFactor), M(GetOrientation), M(GetPosition), M(GetRolloffFactor), M(GetVelocity),
+    {"SetAllParameters", b3_SetAllParametersL}, M(SetDistanceFactor), M(SetDopplerFactor), M(SetOrientation),
+    M(SetPosition), M(SetRolloffFactor), M(SetVelocity), M(CommitDeferredSettings),
+};
+#undef M
+uint32_t host_dsound_listener_object(void) { return host_com_object("IDirectSound3DListener", s_l3, 18, 0); }

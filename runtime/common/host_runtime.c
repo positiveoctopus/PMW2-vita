@@ -111,9 +111,10 @@ void host_log(const char *fmt, ...) {
     host_lock_leave(s_log_lock);
 }
 
+const char *host_import_name_for(uint32_t va);
 void host_dump_state(void) {
     log_lock();
-    static char buf[256 + ICALL_TRACE_SIZE * 9];
+    static char buf[256 + ICALL_TRACE_SIZE * 80];
     size_t n = (size_t)snprintf(buf, sizeof buf,
             "  eax=%08X ebx=%08X ecx=%08X edx=%08X esi=%08X edi=%08X esp=%08X ebp=%08X\n"
             "  derniers appels indirects :",
@@ -121,7 +122,8 @@ void host_dump_state(void) {
     for (uint32_t i = 0; i < ICALL_TRACE_SIZE && n < sizeof buf; i++) {
         uint32_t k = (g_icall_trace_idx - ICALL_TRACE_SIZE + i) & (ICALL_TRACE_SIZE - 1);
         if (g_icall_trace_idx >= ICALL_TRACE_SIZE - i)
-            n += (size_t)snprintf(buf + n, sizeof buf - n, " %08X", g_icall_trace[k]);
+        { const char *nm = host_import_name_for(g_icall_trace[k]);
+            n += (size_t)snprintf(buf + n, sizeof buf - n, nm ? " %08X(%s)" : " %08X", g_icall_trace[k], nm); }
     }
     if (n < sizeof buf)
         n += (size_t)snprintf(buf + n, sizeof buf - n, "\n  appels indirects au total : %llu\n",
@@ -195,9 +197,10 @@ void host_record_missing_code(uint32_t va) {
     host_log("  (adresse 0x%08X notée dans seeds_observed.txt pour la prochaine traduction)", va);
 }
 
+uint32_t g_icall_fail_site;
 void recomp_icall_fail_log(uint32_t va) {
     host_record_missing_code(va);
-    host_fatal("appel indirect vers 0x%08X : aucune fonction traduite à cette adresse", va);
+    host_fatal("appel indirect vers 0x%08X depuis 0x%08X : aucune fonction traduite à cette adresse", va, g_icall_fail_site);
 }
 
 void recomp_icall_not_code_log(uint32_t va) {
