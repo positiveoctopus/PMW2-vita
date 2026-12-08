@@ -36,6 +36,10 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    per gli indici. Controllo di visibilità sulla CPU solo ogni 16 fotogrammi. PC: immagine invariata (92,108,83).
 2. Stato GL: ogni stato (test, fusione, nebbia, viewport, matrici, texture, combinatori, campionatori per texture,
    puntatori dei vertici) viene inviato a vitaGL solo quando cambia. PC: 0,4 -> 0,1 ms, immagine invariata.
+4. Caricamenti: cache del suono decodificato (ux0:data/pmw2/pcm/, ~37 MB). Il gioco apre gli stessi .ogg più
+   volte (1024 aperture, solo ~6 MB di suono diverso): già alla prima partenza si decodifica 6 MB invece di 72 MB,
+   dalla seconda nulla (PC: 1024 file dalla cache in 0,02 s). Sulla Vita atteso ~3 s invece di ~36 s alla prima.
+3. Renderer su un secondo core: non ancora fatto, in attesa delle misure sulla Vita dei passi 1-2.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
