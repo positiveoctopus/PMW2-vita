@@ -61,6 +61,19 @@ static inline double recomp_fp_round24(double x) {
 }"""
 
 
+UNALIGNED = [
+    ("#define SMEM64(addr) (*(volatile int64_t  *)XBOX_PTR(addr))",
+     "typedef struct __attribute__((packed)) { int64_t v; } rc_u_i64;\n"
+     "typedef struct __attribute__((packed)) { float v; } rc_u_f32;\n"
+     "typedef struct __attribute__((packed)) { double v; } rc_u_f64;\n"
+     "#define SMEM64(addr) (((volatile rc_u_i64 *)XBOX_PTR(addr))->v)"),
+    ("#define MEMF(addr)   (*(volatile float    *)XBOX_PTR(addr))",
+     "#define MEMF(addr)   (((volatile rc_u_f32 *)XBOX_PTR(addr))->v)"),
+    ("#define MEMD(addr)   (*(volatile double   *)XBOX_PTR(addr))",
+     "#define MEMD(addr)   (((volatile rc_u_f64 *)XBOX_PTR(addr))->v)"),
+]
+
+
 def native_list():
     f = HERE / "native_functions.txt"
     if not f.exists():
@@ -107,6 +120,12 @@ def main(src, out_dir):
     if ROUND24_OLD not in text:
         sys.exit("modèle inattendu : recomp_fp_round24 introuvable")
     text = text.replace(ROUND24_OLD, ROUND24_NEW)
+    # ARM: VLDR/VSTR (float, double) and LDRD/STRD (64-bit) fault on addresses that are not 4-aligned, which x86
+    # accepts (PMW2 divides by a float at 0x556992). Packed structs make GCC use unaligned-safe loads and stores.
+    for old, new in UNALIGNED:
+        if old not in text:
+            sys.exit(f"modèle inattendu : {old!r} introuvable")
+        text = text.replace(old, new)
     (out_dir / "recomp_types.h").write_text(
         "/* Généré par runtime/vita/gen_recomp_cpu.py : ne pas modifier. */\n" + text,
         encoding="utf-8", newline="\n")
