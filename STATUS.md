@@ -9,6 +9,9 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   stabili (56 disegni/fotogramma) dopo ~2 minuti di caricamento. Schermo nero: era ancora nella fase di
   caricamento/filmati (anche su PC quei primi fotogrammi sono neri: 0% di pixel colorati misurati).
   Causa della lentezza: la decodifica dei suoni .ogg nel codice tradotto (funzioni Vorbis 0x638C10/0x639710).
+  Poi crash (psp2dmp): lettura a 0xD8D8D8DC nel codice mspace di SceLibKernel, sullo heap CDRAM di vitaGL
+  (0x62000000) corrotto. Causa probabile: caricamento dei livelli mip uno per uno (vitaGL ridimensiona la
+  memoria della texture con regole proprie e scrive oltre). Su Vita ora si carica solo il livello 0.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del

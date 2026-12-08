@@ -127,6 +127,17 @@ static void upload_level(const D3DRes *r, int target, int level, uint32_t mem) {
     glTexImage2D(target, level, GL_RGBA, (GLsizei)w, (GLsizei)h, 0, GL_RGBA, GL_UNSIGNED_BYTE, dst);
 }
 static uint64_t s_upload_bytes;
+/* Mip levels given to GL. vitaGL: only level 0. Uploading the smaller levels one by one makes vitaGL resize
+ * the texture's memory with its own size rules (power-of-two, 4x4 blocks), which wrote past the allocation
+ * and broke its video-memory heap (Vita crash, journal 2: reads at 0xD8D8D8DC inside the mspace code). */
+static uint32_t tex_levels(const D3DRes *r) {
+#ifdef __vita__
+    (void)r;
+    return 1;
+#else
+    return r->levels;
+#endif
+}
 static GLuint texture_for(uint32_t idx1) {
     if (!idx1) return 0;
     int i = (int)idx1 - 1;
@@ -138,12 +149,12 @@ static GLuint texture_for(uint32_t idx1) {
     if (r->kind == RES_CUBE) {
         glBindTexture(GL_TEXTURE_CUBE_MAP, t->id);
         for (int f = 0; f < 6; f++)
-            for (uint32_t l = 0; l < r->levels; l++) upload_level(r, GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, (int)l, r->mem[f * D3D_MAX_LEVELS + (int)l]);
+            for (uint32_t l = 0; l < tex_levels(r); l++) upload_level(r, GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, (int)l, r->mem[f * D3D_MAX_LEVELS + (int)l]);
     } else {
         glBindTexture(GL_TEXTURE_2D, t->id);
-        for (uint32_t l = 0; l < r->levels; l++) { upload_level(r, GL_TEXTURE_2D, (int)l, r->mem[l]); s_upload_bytes += r->lsize[l]; }
+        for (uint32_t l = 0; l < tex_levels(r); l++) { upload_level(r, GL_TEXTURE_2D, (int)l, r->mem[l]); s_upload_bytes += r->lsize[l]; }
 #ifdef GL_TEXTURE_MAX_LEVEL
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)r->levels - 1);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)tex_levels(r) - 1);
 #endif
     }
     t->version = r->version + 1u;
@@ -311,7 +322,7 @@ static int apply_stages(void) {
         glEnable(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D);
         glDisable(cube ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP);
         glBindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, id);
-        if (id) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, g_d3d_res[g_d3d.tex[s] - 1].levels);
+        if (id) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_levels(&g_d3d_res[g_d3d.tex[s] - 1]));
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
         glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, tf);
         setup_combine(s, 0);
