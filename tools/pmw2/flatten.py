@@ -99,6 +99,14 @@ def main(exe_path, dll_path, out_path):
             sforce[3][off:off + (b - a)] = mimg[a:b]
         report["mod_runs"] = [[hex(base + a), b - a] for a, b in runs]
         print(f"mod: {len(runs)} byte runs, {sum(b - a for a, b in runs)} bytes applied")
+    # x87 alias encodings the disassembler cannot decode, on the code path: replaced by NOPs.
+    # 0x4A5690 "dc d0" (FCOM ST(0), undocumented alias) right after a call: its status flags are overwritten by
+    # the fcomp/fnstsw pair a few instructions later, so the NOPs change nothing the game can see.
+    for at, old in ((0x4A5690, b"\xdc\xd0"),):
+        off = at - base - sforce[1]
+        assert bytes(sforce[3][off:off + len(old)]) == old, f"unexpected bytes at {at:#x}"
+        sforce[3][off:off + len(old)] = b"\x90" * len(old)
+    report["x87_alias_nops"] = ["0x4A5690"]
     for at, to in hooks:
         to = reloc(to)
         if TEXT_LO <= at < TEXT_HI:
