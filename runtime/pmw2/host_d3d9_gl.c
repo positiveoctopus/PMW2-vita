@@ -1056,12 +1056,16 @@ static HostEvent *s_go, *s_done;
 uint64_t g_gl_swap_ticks, g_gl_wait_ticks;  /* render thread: flip; game thread: waiting for the renderer */
 int g_gl_thread_on;
 
+static void handoff(void);
+static inline void maybe_flush(void) { if (s_arena[s_rec].len > (8u << 20)) handoff(); }
 static uint32_t arena_reserve(uint32_t type, uint32_t n) {   /* record of n payload bytes; returns its offset */
     Arena *a = &s_arena[s_rec];
     uint32_t size = (uint32_t)((sizeof(CmdHdr) + n + 7u) & ~7u);
     if (a->len + size > a->cap) {
-        a->cap = (a->len + size) * 2 + (1u << 20);
-        a->buf = realloc(a->buf, a->cap);
+        uint32_t cap = a->len + size + (4u << 20);
+        uint8_t *nb = realloc(a->buf, cap);
+        if (!nb) { host_log("*** renderer: out of memory for a %u KB command list", cap >> 10); host_os_exit(1); }
+        a->buf = nb; a->cap = cap;
     }
     CmdHdr *h = (CmdHdr *)(a->buf + a->len);
     h->type = type; h->size = size;
@@ -1095,6 +1099,7 @@ static uint32_t rec_state(void) {
 
 void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) {
     if (!s_ready || s_skip_rt) return;
+    maybe_flush();
     CmdClear c = {{CMD_CLEAR, 0}, rec_state(), rects ? count : 0, 0, flags, color, stencil, z};
     if (c.count) c.rects = rec_data(G2H(rects), 16u * c.count);
     uint32_t o = arena_reserve(CMD_CLEAR, sizeof c - sizeof(CmdHdr));
@@ -1137,6 +1142,7 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
     if (s_skip_rt) { g_gl_dbg[1]++; return; }
+    maybe_flush();
     CmdDraw c;
     memset(&c, 0, sizeof c);
     if (g_d3d.decl) layout_decl(g_d3d.decl, &c.L);
@@ -1220,6 +1226,19 @@ static void exec_arena(Arena *a) {
     a->len = 0;
     a->state = 0;
 }
+/* Hands the recorded commands to the renderer (inline mode: runs them). Also done in the middle of a frame when
+ * the list grows past 8 MB: while loading a level the game draws for seconds without a flip, and the list
+ * grew until memory ran out (test 13 crash). */
+static void handoff(void) {
+    if (s_threaded <= 0) { exec_arena(&s_arena[s_rec]); return; }
+    uint64_t t0 = host_os_perf_counter();
+    while (__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) host_os_event_wait(s_done, 100);
+    g_gl_wait_ticks += host_os_perf_counter() - t0;
+    s_exec = s_rec;
+    s_rec ^= 1;
+    __atomic_store_n(&s_busy, 1, __ATOMIC_RELEASE);
+    host_os_event_signal(s_go);
+}
 static void render_thread(void *arg) {
     (void)arg;
     host_gfx_thread_attach();
@@ -1250,14 +1269,7 @@ void d3d_gl_present(uint32_t frame) {
     uint32_t o = arena_reserve(CMD_PRESENT, sizeof c - sizeof(CmdHdr));
     c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
-    if (!s_threaded) { exec_arena(&s_arena[s_rec]); return; }
-    uint64_t t0 = host_os_perf_counter();
-    while (__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) host_os_event_wait(s_done, 100);
-    g_gl_wait_ticks += host_os_perf_counter() - t0;
-    s_exec = s_rec;
-    s_rec ^= 1;
-    __atomic_store_n(&s_busy, 1, __ATOMIC_RELEASE);
-    host_os_event_signal(s_go);
+    handoff();
 }
 
 uint64_t d3d_gl_upload_bytes(void) { uint64_t b = s_upload_bytes; s_upload_bytes = 0; return b; }

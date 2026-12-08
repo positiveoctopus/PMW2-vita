@@ -62,6 +62,9 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    all'avvio del livello. Causa probabile: il thread di disegno leggeva le texture nella memoria del gioco mentre il
    caricamento le liberava e riusava. Corretto: le texture passano anch'esse come comandi con una copia dei dati;
    il thread di disegno non legge più la memoria del gioco.
+   Prova 13 (Vita): crash all'ingresso nel livello (dump: realloc NULL in arena_reserve). Durante il caricamento il
+   gioco disegna per secondi senza flip e la lista dei comandi cresceva fino a esaurire la memoria. Corretto: oltre
+   8 MB la lista passa subito al thread di disegno (PC: verificato anche con soglia 64 KB, immagine uguale).
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
