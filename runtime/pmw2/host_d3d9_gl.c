@@ -10,6 +10,7 @@
 #include "host_os.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 
 #ifdef __vita__
@@ -346,8 +347,10 @@ static uint32_t read_color(const uint8_t *p, uint32_t type) {
     return o;
 }
 
-typedef struct { float pos[4]; float nrm[3]; uint32_t c0, c1; float tex[2][4]; } GV;
-static GV *s_vtx;
+typedef struct { float pos[3]; uint32_t c0; float t[2][2]; } CV;      /* 32 bytes: what GL draws */
+static CV *s_vtx;
+static float *s_nrm;                 /* normals and COLOR1, for CPU lighting only */
+static uint32_t *s_c1;
 static uint32_t s_vtx_cap;
 static uint16_t *s_idx;
 static uint32_t s_idx_cap;
@@ -365,7 +368,7 @@ static void mat_mul(const float *a, const float *b, float *o) {    /* o = a * b 
 static inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static inline void rgba_f(uint32_t c, float o[4]) { o[0] = (c & 255) / 255.0f; o[1] = ((c >> 8) & 255) / 255.0f; o[2] = ((c >> 16) & 255) / 255.0f; o[3] = (c >> 24) / 255.0f; }
 typedef struct { int type; float pos[3], dir[3], dif[4], spe[4], amb[4], range, falloff, a0, a1, a2, cos_th, cos_ph; } LightV;
-static void light_vertices(GV *v, uint32_t n, int has_c0, int has_c1) {
+static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_t n, int has_c0, int has_c1) {
     const uint32_t *rs = g_d3d.rs;
     float WV[16];
     mat_mul(g_d3d.xf[256], g_d3d.xf[2], WV);
@@ -392,17 +395,18 @@ static void light_vertices(GV *v, uint32_t n, int has_c0, int has_c1) {
     int cv = rs[141] != 0, spec_on = rs[29] != 0;
     uint32_t src_d = rs[145], src_s = rs[146], src_a = rs[147], src_e = rs[148];
     for (uint32_t i = 0; i < n; i++) {
-        GV *g = &v[i];
+        CV *g = &v[i];
+        const float *gn = &nrm[3 * i];
         float c0[4] = {1, 1, 1, 1}, c1[4] = {0, 0, 0, 0};
         if (has_c0) rgba_f(g->c0, c0);
-        if (has_c1) rgba_f(g->c1, c1);
+        if (has_c1) rgba_f(c1a[i], c1);
 #define MSRC(src, def) ((cv && (src) == 1 && has_c0) ? c0 : (cv && (src) == 2 && has_c1) ? c1 : (def))
         const float *md = MSRC(src_d, m), *ma = MSRC(src_a, m + 4), *ms = MSRC(src_s, m + 8), *me = MSRC(src_e, m + 12);
 #undef MSRC
         float P[3], N[3];
         for (int k = 0; k < 3; k++) {
             P[k] = g->pos[0] * WV[k] + g->pos[1] * WV[4 + k] + g->pos[2] * WV[8 + k] + WV[12 + k];
-            N[k] = g->nrm[0] * WV[k] + g->nrm[1] * WV[4 + k] + g->nrm[2] * WV[8 + k];
+            N[k] = gn[0] * WV[k] + gn[1] * WV[4 + k] + gn[2] * WV[8 + k];
         }
         float nl2 = N[0] * N[0] + N[1] * N[1] + N[2] * N[2];
         if (nl2 > 0) { float r = 1.0f / sqrtf(nl2); N[0] *= r; N[1] *= r; N[2] *= r; }
@@ -753,6 +757,40 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     draw_impl(type, base_vertex, min_index, num_vertices, start, prims, indexed, up_vdata, up_stride, up_idata, up_ifmt);
     g_gl_draw_ticks += host_os_perf_counter() - t0;
 }
+/* ---- vertex conversion ----
+ * PMW2 rewrites nearly every vertex buffer each frame (all are D3DUSAGE_DYNAMIC; a cache of converted buffers
+ * got no hits), so every draw is converted. Kept cheap: one compact interleaved vertex (32 bytes), converted
+ * attribute by attribute with fast paths for the game's formats (FLOAT3 position, D3DCOLOR, FLOAT2 texcoords),
+ * only the texcoord sets the two stages read. On the Vita the result is copied once into GPU-mapped scratch
+ * memory and drawn from a buffer object pointing at it (vglBufferData), instead of vitaGL copying each client
+ * array per draw (4 copies of the whole interleaved range) and the indices. */
+static void conv_pos(CV *o, const uint8_t *src, uint32_t stride, uint32_t n, uint32_t type) {
+    if (type == 2 || type == 3) {
+        for (uint32_t i = 0; i < n; i++, src += stride) memcpy(o[i].pos, src, 12);
+    } else {
+        for (uint32_t i = 0; i < n; i++, src += stride) { float f[4]; read_attr(src, type, f); memcpy(o[i].pos, f, 12); }
+    }
+}
+static void conv_color(uint32_t *o, uint32_t ostride_w, const uint8_t *src, uint32_t stride, uint32_t n, uint32_t type) {
+    if (type == 4) {
+        for (uint32_t i = 0; i < n; i++, src += stride, o += ostride_w) {
+            uint32_t c; memcpy(&c, src, 4);
+            *o = (c & 0xFF00FF00u) | ((c >> 16) & 0xFFu) | ((c & 0xFFu) << 16);
+        }
+    } else {
+        for (uint32_t i = 0; i < n; i++, src += stride, o += ostride_w) *o = read_color(src, type);
+    }
+}
+static void conv_tex(CV *o, int t, const uint8_t *src, uint32_t stride, uint32_t n, uint32_t type) {
+    if (type == 1) {
+        for (uint32_t i = 0; i < n; i++, src += stride) memcpy(o[i].t[t], src, 8);
+    } else {
+        for (uint32_t i = 0; i < n; i++, src += stride) { float f[4]; read_attr(src, type, f); o[i].t[t][0] = f[0]; o[i].t[t][1] = f[1]; }
+    }
+}
+#ifdef __vita__
+static GLuint s_scratch_vbo, s_scratch_ibo;
+#endif
 static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                       uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
@@ -773,45 +811,55 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
         uint32_t vb = g_d3d.stream[s].vb;
         if (vb) { sbase[s] = g_d3d_res[vb - 1].data + g_d3d.stream[s].offset; sstride[s] = g_d3d.stream[s].stride; }
     }
+    for (int k = 0; k < A_COUNT; k++)
+        if (L.a[k].present && !sbase[L.a[k].stream]) { g_gl_dbg[3]++; return; }          /* unbound stream */
     /* vertex range to convert */
     uint32_t first, count;
     if (indexed) { first = (uint32_t)((int32_t)min_index + base_vertex); count = num_vertices; }
     else { first = start; count = nv; }
-    if (count > s_vtx_cap) { s_vtx_cap = count + 1024; s_vtx = realloc(s_vtx, sizeof(GV) * s_vtx_cap); }
-    for (int k = 0; k < A_COUNT; k++)
-        if (L.a[k].present && !sbase[L.a[k].stream]) { g_gl_dbg[3]++; return; }          /* unbound stream */
-    for (uint32_t i = 0; i < count; i++) {
-        GV *o = &s_vtx[i];
-        uint32_t vi = first + i;
-        const Attr *a = &L.a[A_POS];
-        read_attr(G2H(sbase[a->stream] + vi * sstride[a->stream] + a->offset), a->type, o->pos);
-        if (L.rhw || a->type < 3) o->pos[3] = 1.0f;
-        if (L.a[A_NORMAL].present) { float n[4]; a = &L.a[A_NORMAL]; read_attr(G2H(sbase[a->stream] + vi * sstride[a->stream] + a->offset), a->type, n); memcpy(o->nrm, n, 12); }
-        o->c0 = L.a[A_COLOR0].present ? read_color(G2H(sbase[L.a[A_COLOR0].stream] + vi * sstride[L.a[A_COLOR0].stream] + L.a[A_COLOR0].offset), L.a[A_COLOR0].type) : 0xFFFFFFFFu;
-        if (L.a[A_COLOR1].present) o->c1 = read_color(G2H(sbase[L.a[A_COLOR1].stream] + vi * sstride[L.a[A_COLOR1].stream] + L.a[A_COLOR1].offset), L.a[A_COLOR1].type);
-        memset(o->tex, 0, sizeof o->tex);
+    if (!count || count > 65536) return;
+    if (count > s_vtx_cap) {
+        s_vtx_cap = count + 1024;
+        s_vtx = realloc(s_vtx, sizeof(CV) * s_vtx_cap);
+        s_nrm = realloc(s_nrm, 12u * s_vtx_cap);
+        s_c1 = realloc(s_c1, 4u * s_vtx_cap);
+    }
+#define SRC(a) ((const uint8_t *)G2H(sbase[(a)->stream] + first * sstride[(a)->stream] + (a)->offset))
+    const Attr *a = &L.a[A_POS];
+    conv_pos(s_vtx, SRC(a), sstride[a->stream], count, a->type);
+    a = &L.a[A_COLOR0];
+    if (a->present) conv_color(&s_vtx[0].c0, sizeof(CV) / 4, SRC(a), sstride[a->stream], count, a->type);
+    else for (uint32_t i = 0; i < count; i++) s_vtx[i].c0 = 0xFFFFFFFFu;
+    for (int t = 0; t < 2; t++) {                    /* stage t reads the texcoord set given by TEXCOORDINDEX */
+        a = &L.a[A_TEX0 + (g_d3d.tss[t][11] & 7u)];
+        if (a->present) conv_tex(s_vtx, t, SRC(a), sstride[a->stream], count, a->type);
+        else for (uint32_t i = 0; i < count; i++) { s_vtx[i].t[t][0] = 0; s_vtx[i].t[t][1] = 0; }
     }
     int lit = !L.rhw && g_d3d.rs[137] && L.a[A_NORMAL].present;
-    clip_check((const float (*)[4])s_vtx[0].pos, sizeof(GV), count, L.rhw);
+    {   /* CPU visibility check (journal "where they land"): every 16th frame only */
+        extern volatile uint32_t g_host_frames;
+        if ((g_host_frames & 15) == 0) clip_check((const float (*)[4])s_vtx[0].pos, sizeof(CV), count, L.rhw);
+    }
     g_gl_dbg[5] += lit;
     int lit_draw = lit;
     if (lit) {                                      /* D3D lighting on the CPU, drawn unlit (light_vertices) */
-        light_vertices(s_vtx, count, L.a[A_COLOR0].present, L.a[A_COLOR1].present);
+        a = &L.a[A_NORMAL];
+        const uint8_t *src = SRC(a);
+        for (uint32_t i = 0; i < count; i++, src += sstride[a->stream]) {
+            if (a->type == 2) memcpy(&s_nrm[3 * i], src, 12);
+            else { float f[4]; read_attr(src, a->type, f); memcpy(&s_nrm[3 * i], f, 12); }
+        }
+        int has_c1 = L.a[A_COLOR1].present;
+        if (has_c1) { a = &L.a[A_COLOR1]; conv_color(s_c1, 1, SRC(a), sstride[a->stream], count, a->type); }
+        light_vertices(s_vtx, s_nrm, s_c1, count, L.a[A_COLOR0].present, has_c1);
         lit = 0;
     }
+#undef SRC
     TMARK(0);
     g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[6] += g_d3d.decl != 0; g_gl_dbg[7] += indexed;
     apply_viewport();
     apply_state(lit, L.a[A_COLOR0].present);
     apply_stages();
-    for (int t = 0; t < 2; t++) {                    /* stages read the texcoord set given by TEXCOORDINDEX */
-        int set = s_stage_tc[t];
-        const Attr *a = &L.a[A_TEX0 + set];
-        if (a->present) for (uint32_t i = 0; i < count; i++) {
-            uint32_t vi = first + i;
-            read_attr(G2H(sbase[a->stream] + vi * sstride[a->stream] + a->offset), a->type, s_vtx[i].tex[t]);
-        }
-    }
     apply_transforms(L.rhw);
     {   /* PMW2_STATS=1: which texture-stage / blend setups the game draws with (journal, every 600 draws x 50) */
         static int on = -1; if (on < 0) { const char *e = getenv("PMW2_STATS"); on = e && *e == '1'; }
@@ -827,29 +875,18 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
                          key[i] & 31, key[i] >> 5 & 31, key[i] >> 10 & 31, key[i] >> 15 & 31, key[i] >> 20 & 31, key[i] >> 25 & 1, key[i] >> 26 & 1, key[i] >> 27 & 1, cnt[i]);
         }
     }
-    if (!lit) glColor4f(1, 1, 1, 1);
+    glColor4f(1, 1, 1, 1);
     { static int dbg = -1; if (dbg < 0) { const char *e = getenv("PMW2_GLDBG"); dbg = e ? atoi(e) : 0; }
+      if (dbg) {
       if (dbg & 1) glDisable(GL_CULL_FACE);
       if (dbg & 2) glDisable(GL_DEPTH_TEST);
       if (dbg & 4) { glActiveTexture(GL_TEXTURE0); glDisable(GL_TEXTURE_2D); glActiveTexture(GL_TEXTURE1); glDisable(GL_TEXTURE_2D); glActiveTexture(GL_TEXTURE0); }
       if (dbg & 8) { glDisable(GL_BLEND); glDisable(GL_ALPHA_TEST); }
       if (dbg & 16) { glDisable(GL_LIGHTING); glDisable(GL_FOG); }
-      if (dbg & 32) { glDisableClientState(GL_COLOR_ARRAY); glColor4f(1, 1, 1, 1); } }
+      if (dbg & 32) { glDisableClientState(GL_COLOR_ARRAY); glColor4f(1, 1, 1, 1); } } }
 
-    TMARK(1);
-    glEnableClientState(GL_VERTEX_ARRAY);
-    glVertexPointer(4, GL_FLOAT, sizeof(GV), s_vtx[0].pos);
-    if (lit) { glEnableClientState(GL_NORMAL_ARRAY); glNormalPointer(GL_FLOAT, sizeof(GV), s_vtx[0].nrm); }
-    else glDisableClientState(GL_NORMAL_ARRAY);
-    glEnableClientState(GL_COLOR_ARRAY);
-    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(GV), &s_vtx[0].c0);
-    for (int t = 0; t < 2; t++) {
-        glClientActiveTexture(GL_TEXTURE0 + t);
-        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-        glTexCoordPointer(2, GL_FLOAT, sizeof(GV), s_vtx[0].tex[t]);
-    }
-    glClientActiveTexture(GL_TEXTURE0);
-
+    /* indices, rebased to the converted range */
+    uint16_t *idx = NULL;
     if (indexed) {
         uint32_t ib = up_idata, fmt = up_ifmt;
         if (!up_idata) {
@@ -858,17 +895,67 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
             fmt = r->fmt;
             ib = r->data + start * (fmt == 102 ? 4u : 2u);
         }
+#ifdef __vita__
+        idx = vglAllocFromScratch(2u * nv);
+        if (!idx) return;
+#else
         if (nv > s_idx_cap) { s_idx_cap = nv + 1024; s_idx = realloc(s_idx, 2u * s_idx_cap); }
-        for (uint32_t i = 0; i < nv; i++) {
-            uint32_t x = fmt == 102 ? MEM32(ib + 4 * i) : MEM16(ib + 2 * i);
-            int32_t v = (int32_t)x + (up_idata ? 0 : base_vertex) - (int32_t)first;
-            s_idx[i] = (uint16_t)(v < 0 ? 0 : (uint32_t)v >= count ? count - 1 : (uint32_t)v);
+        idx = s_idx;
+#endif
+        int32_t off = (up_idata ? 0 : base_vertex) - (int32_t)first;
+        uint32_t last = count - 1;
+        if (fmt != 102) {
+            const uint16_t *src = G2H(ib);
+            if (off == 0) for (uint32_t i = 0; i < nv; i++) { uint32_t x = src[i]; idx[i] = (uint16_t)(x > last ? last : x); }
+            else for (uint32_t i = 0; i < nv; i++) {
+                int32_t v = (int32_t)src[i] + off;
+                idx[i] = (uint16_t)(v < 0 ? 0 : (uint32_t)v > last ? last : (uint32_t)v);
+            }
+        } else {
+            const uint32_t *src = G2H(ib);
+            for (uint32_t i = 0; i < nv; i++) {
+                int32_t v = (int32_t)src[i] + off;
+                idx[i] = (uint16_t)(v < 0 ? 0 : (uint32_t)v > last ? last : (uint32_t)v);
+            }
         }
-        glDrawElements(mode, (GLsizei)nv, GL_UNSIGNED_SHORT, s_idx);
+    }
+    TMARK(1);
+    const char *vbase = (const char *)s_vtx;
+#ifdef __vita__
+    void *gv = vglAllocFromScratch(sizeof(CV) * count);
+    if (!gv) return;
+    memcpy(gv, s_vtx, sizeof(CV) * count);
+    if (!s_scratch_vbo) { glGenBuffers(1, &s_scratch_vbo); glGenBuffers(1, &s_scratch_ibo); }
+    glBindBuffer(GL_ARRAY_BUFFER, s_scratch_vbo);
+    vglBufferData(GL_ARRAY_BUFFER, gv);
+    vbase = NULL;
+#endif
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glVertexPointer(3, GL_FLOAT, sizeof(CV), vbase + offsetof(CV, pos));
+    glDisableClientState(GL_NORMAL_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(CV), vbase + offsetof(CV, c0));
+    for (int t = 0; t < 2; t++) {
+        glClientActiveTexture(GL_TEXTURE0 + t);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(CV), vbase + offsetof(CV, t) + 8u * (uint32_t)t);
+    }
+    glClientActiveTexture(GL_TEXTURE0);
+    if (indexed) {
+#ifdef __vita__
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_scratch_ibo);
+        vglBufferData(GL_ELEMENT_ARRAY_BUFFER, idx);
+        glDrawElements(mode, (GLsizei)nv, GL_UNSIGNED_SHORT, NULL);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+#else
+        glDrawElements(mode, (GLsizei)nv, GL_UNSIGNED_SHORT, idx);
+#endif
     } else {
         glDrawArrays(mode, 0, (GLsizei)nv);
     }
+#ifdef __vita__
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+#endif
     TMARK(2);
 }
-
 uint64_t d3d_gl_upload_bytes(void) { uint64_t b = s_upload_bytes; s_upload_bytes = 0; return b; }

@@ -28,6 +28,13 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   ~x2: input 128 -> bianco) che veniva ignorata. Ora applicata con un passaggio di fusione a tutto schermo
   (PC: colore medio menu 43,53,43 -> 90,107,82).
 
+## Ottimizzazioni in corso (non ancora misurate sulla Vita)
+1. Vertici: un tentativo di cache dei vertex buffer convertiti ha dato 0 riusi (il gioco riscrive quasi tutti i
+   buffer a ogni fotogramma), quindi abbandonato. Al suo posto: vertice compatto da 32 byte, conversione per
+   attributo con percorsi veloci (FLOAT3, D3DCOLOR, FLOAT2), solo i 2 set di coordinate usati; sulla Vita una sola
+   copia nella memoria GPU (vglAllocFromScratch + vglBufferData) invece delle 4 copie per disegno di vitaGL, anche
+   per gli indici. Controllo di visibilità sulla CPU solo ogni 16 fotogrammi. PC: immagine invariata (92,108,83).
+
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
   runtime C, l'init di patch.dll (pool di 25 MB) e WinMain fino a Direct3DCreate9. 210/210 import dell'exe e 49/49 di
