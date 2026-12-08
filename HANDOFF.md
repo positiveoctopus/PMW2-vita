@@ -64,7 +64,11 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
     a flip and the command list grew until memory ran out -> past 8 MB the list is handed over mid-frame
     (`maybe_flush`/`handoff`); checked on PC with a 64 KB threshold.
     A second, complete dump of test 13 shows the same fault (same code offset +0x8c32, r0 = 0 after `_realloc_r`).
-- Test 14 (VPK with the fix above) sent, not yet reported. If it still fails, the file `ux0:data/pmw2/nothread`
+  - test 14: "out of memory for a 8194 KB command list": the Vita build's C heap (newlib) is only 24 MB
+    (`_newlib_heap_size_user` in runtime/vita/host_vita_main.c). Now two fixed 8 MB command lists in their own
+    memory block (`host_os_alloc_guest`), `ensure()` hands a list over before it fills; the in-RAM decoded-sound
+    cache is capped at 8 MB. Keep large host buffers out of malloc on the Vita.
+- Test 15 (VPK with the fix above) sent, not yet reported. If it still fails, the file `ux0:data/pmw2/nothread`
   puts the renderer back on the game thread (one core), to tell threading bugs from others.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.

@@ -758,6 +758,7 @@ static void apply_transforms(int rhw) {
     }
 }
 
+static void arena_init(void);
 void d3d_gl_init(int w, int h) {
     s_rt_w = w;
     s_rt_h = h;
@@ -773,6 +774,7 @@ void d3d_gl_init(int w, int h) {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     sh_reset();
+    arena_init();
 }
 
 void d3d_gl_set_targets(void) {
@@ -1057,15 +1059,31 @@ uint64_t g_gl_swap_ticks, g_gl_wait_ticks;  /* render thread: flip; game thread:
 int g_gl_thread_on;
 
 static void handoff(void);
-static inline void maybe_flush(void) { if (s_arena[s_rec].len > (8u << 20)) handoff(); }
+/* Two command lists of a fixed 8 MB each, in their own memory block: the C heap of the Vita build is only
+ * 24 MB and a growing list ran out of it (test 14: "out of memory for a 8194 KB command list"). */
+#define ARENA_CAP (8u << 20)
+static void arena_init(void) {
+    for (int k = 0; k < 2; k++)
+        if (!s_arena[k].buf) {
+            s_arena[k].buf = host_os_alloc_guest(ARENA_CAP);
+            if (!s_arena[k].buf) { host_log("*** renderer: no memory for the %u MB command lists", 2 * (ARENA_CAP >> 20)); host_os_exit(1); }
+            s_arena[k].cap = ARENA_CAP;
+        }
+}
+/* Room for `need` more bytes: hands the list over first when it is too full (between draws only, so a draw's
+ * data and its command stay in the same list). 0 when it can never fit. */
+static int ensure(uint32_t need) {
+    need += 4096;
+    if (need > ARENA_CAP) return 0;
+    if (s_arena[s_rec].len + need > ARENA_CAP) handoff();
+    return 1;
+}
 static uint32_t arena_reserve(uint32_t type, uint32_t n) {   /* record of n payload bytes; returns its offset */
     Arena *a = &s_arena[s_rec];
     uint32_t size = (uint32_t)((sizeof(CmdHdr) + n + 7u) & ~7u);
-    if (a->len + size > a->cap) {
-        uint32_t cap = a->len + size + (4u << 20);
-        uint8_t *nb = realloc(a->buf, cap);
-        if (!nb) { host_log("*** renderer: out of memory for a %u KB command list", cap >> 10); host_os_exit(1); }
-        a->buf = nb; a->cap = cap;
+    if (a->len + size > a->cap) {      /* ensure() is called before each record: should not happen */
+        host_log("*** renderer: command list full (%u + %u bytes)", a->len, size);
+        host_os_exit(1);
     }
     CmdHdr *h = (CmdHdr *)(a->buf + a->len);
     h->type = type; h->size = size;
@@ -1099,7 +1117,7 @@ static uint32_t rec_state(void) {
 
 void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) {
     if (!s_ready || s_skip_rt) return;
-    maybe_flush();
+    if (!ensure((uint32_t)(sizeof(CmdClear) + sizeof(RState) + 64u + (rects ? 16u * count : 0u)))) return;
     CmdClear c = {{CMD_CLEAR, 0}, rec_state(), rects ? count : 0, 0, flags, color, stencil, z};
     if (c.count) c.rects = rec_data(G2H(rects), 16u * c.count);
     uint32_t o = arena_reserve(CMD_CLEAR, sizeof c - sizeof(CmdHdr));
@@ -1121,6 +1139,11 @@ static void rec_texture(uint32_t idx1) {
     const D3DRes *r = &g_d3d_res[i];
     if (r->kind != RES_TEXTURE && r->kind != RES_CUBE) return;
     if (r->obj && s_tex_obj[i] == r->obj && s_tex_sent[i] == r->version + 1u) return;
+    uint32_t need = (uint32_t)sizeof(CmdTex) + 64u;
+    int faces_ = r->kind == RES_CUBE ? 6 : 1;
+    for (int f = 0; f < faces_; f++)
+        for (uint32_t l = 0; l < tex_levels(r) && l < D3D_MAX_LEVELS; l++) need += r->lsize[l] + 16u;
+    if (!ensure(need)) { host_log("[GPU-bound: texture] %ux%u texture too big for the command list, not drawn", r->w, r->h); return; }
     static CmdTex c;
     memset(&c, 0, sizeof c);
     c.i = i;
@@ -1142,7 +1165,6 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
     if (s_skip_rt) { g_gl_dbg[1]++; return; }
-    maybe_flush();
     CmdDraw c;
     memset(&c, 0, sizeof c);
     if (g_d3d.decl) layout_decl(g_d3d.decl, &c.L);
@@ -1168,6 +1190,11 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     if (!c.count || c.count > 65536) return;
     c.indexed = (uint32_t)indexed;
     for (int s = 0; s < 2; s++) if (g_d3d.tss[s][1] > 1) rec_texture(g_d3d.tex[s]);
+    {
+        uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState)) + 64u + c.nv * 4u + 16u;
+        for (int s = 0; s < 16; s++) if (used & (1u << s)) need += (c.sstride[s] ? c.count * c.sstride[s] : 64u) + 16u;
+        if (!ensure(need)) { g_gl_dbg[3]++; return; }
+    }
     c.state = rec_state();
     for (int s = 0; s < 16; s++)               /* the vertices the draw reads, copied (the game rewrites them) */
         if (used & (1u << s)) {

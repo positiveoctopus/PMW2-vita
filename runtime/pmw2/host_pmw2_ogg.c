@@ -18,7 +18,7 @@
  * Decoded sound cache: decoding is still slow on the Vita (~36 s for the 72 MB of sound of the first scenes),
  * and the game opens the same few MB of sound effects again and again (1024 opens, ~6 MB of distinct sound).
  * An Ogg file of up to 256 KB (sound effects) is read whole and served as 16-bit PCM, found by a 64-bit hash
- * of its data: in memory (up to 32 MB, least recently used dropped first), else in
+ * of its data: in memory (up to 8 MB, least recently used dropped first), else in
  * <data>/pcm/<hash>.pcm (reading one costs ~20 ms on the Vita), else decoded now and stored in both.
  * Larger files (music, ~40 MB once decoded) are streamed as before.
  *
@@ -103,7 +103,7 @@ static long cb_tell(void *ds) {
 
 /* ---- decoded sound cache ---- */
 #define PCM_MAX_OGG (256u << 10)
-#define MEM_BUDGET (32u << 20)
+#define MEM_BUDGET (8u << 20)     /* the Vita build's C heap is 24 MB in all */
 #define MAX_ENT 1024
 typedef struct PcmEnt { uint64_t h; uint8_t *pcm; uint32_t len, channels, rate, refs, last; } PcmEnt;
 static PcmEnt s_ent[MAX_ENT];

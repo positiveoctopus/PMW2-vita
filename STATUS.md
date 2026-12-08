@@ -65,6 +65,9 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    Prova 13 (Vita): crash all'ingresso nel livello (dump: realloc NULL in arena_reserve). Durante il caricamento il
    gioco disegna per secondi senza flip e la lista dei comandi cresceva fino a esaurire la memoria. Corretto: oltre
    8 MB la lista passa subito al thread di disegno (PC: verificato anche con soglia 64 KB, immagine uguale).
+   Prova 14 (Vita): "out of memory for a 8194 KB command list" all'ingresso nel livello: il tas C della Vita è di soli
+   24 MB (_newlib_heap_size_user). Corretto: due liste fisse da 8 MB in un blocco di memoria proprio
+   (host_os_alloc_guest), passate al thread di disegno prima di riempirsi; cache dei suoni in RAM ridotta a 8 MB.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
