@@ -15,10 +15,12 @@
  * reads inside it. The file is still read through the game's own C runtime (fread/fseek/ftell/fclose), so
  * the game's file layer (packed archives, sandbox paths) stays in charge.
  *
- * Decoded sound cache: decoding is still slow on the Vita (~36 s for the 72 MB of sound of the first scenes).
- * A file of up to 4 MB is read whole, decoded once, and its 16-bit PCM written to
- * <data>/pcm/<64-bit hash of the Ogg file>.pcm; later loads read that file and skip decoding. ov_read then
- * copies from memory. Larger files (music) are streamed as before.
+ * Decoded sound cache: decoding is still slow on the Vita (~36 s for the 72 MB of sound of the first scenes),
+ * and the game opens the same few MB of sound effects again and again (1024 opens, ~6 MB of distinct sound).
+ * An Ogg file of up to 256 KB (sound effects) is read whole and served as 16-bit PCM, found by a 64-bit hash
+ * of its data: in memory (up to 32 MB, least recently used dropped first), else in
+ * <data>/pcm/<hash>.pcm (reading one costs ~20 ms on the Vita), else decoded now and stored in both.
+ * Larger files (music, ~40 MB once decoded) are streamed as before.
  *
  * tools/pmw2/apply_overrides.py renames the translated versions of these functions to sub_X_guest. */
 #include "host.h"
@@ -43,6 +45,7 @@ typedef struct {
     uint32_t info;             /* guest copy of vorbis_info */
     OggVorbis_File ov;
     int pcm_mode;              /* 1: served from the decoded PCM below, not from ov */
+    struct PcmEnt *ent;        /* shared PCM in the memory cache, or NULL: pcm is this stream's own */
     uint8_t *pcm;
     uint32_t pcm_len, pcm_pos, channels, rate;
 #ifdef HOST_CPU_IN_REG
@@ -99,7 +102,52 @@ static long cb_tell(void *ds) {
 }
 
 /* ---- decoded sound cache ---- */
-#define PCM_MAX_OGG (4u << 20)
+#define PCM_MAX_OGG (256u << 10)
+#define MEM_BUDGET (32u << 20)
+#define MAX_ENT 1024
+typedef struct PcmEnt { uint64_t h; uint8_t *pcm; uint32_t len, channels, rate, refs, last; } PcmEnt;
+static PcmEnt s_ent[MAX_ENT];
+static uint32_t s_ent_bytes, s_tick, s_mem_hits;
+static HostLock *s_lock;               /* the game also streams sound from its own threads */
+static void lock(void) { if (!s_lock) s_lock = host_lock_create(); host_lock_enter(s_lock); }
+static void unlock(void) { host_lock_leave(s_lock); }
+static int ent_use(Ov *o, uint64_t h) {         /* under the lock */
+    for (int i = 0; i < MAX_ENT; i++) {
+        PcmEnt *e = &s_ent[i];
+        if (e->pcm && e->h == h) {
+            e->refs++; e->last = ++s_tick;
+            o->ent = e; o->pcm = e->pcm; o->pcm_len = e->len; o->channels = e->channels; o->rate = e->rate;
+            return 1;
+        }
+    }
+    return 0;
+}
+/* Puts o's own PCM in the memory cache (the stream then uses the shared copy). Under the lock. */
+static void ent_add(Ov *o, uint64_t h) {
+    if (o->pcm_len > MEM_BUDGET / 4) return;
+    for (;;) {
+        PcmEnt *freeslot = NULL, *lru = NULL;
+        for (int i = 0; i < MAX_ENT; i++) {
+            PcmEnt *e = &s_ent[i];
+            if (!e->pcm) { if (!freeslot) freeslot = e; }
+            else if (!e->refs && (!lru || e->last < lru->last)) lru = e;
+        }
+        if (freeslot && s_ent_bytes + o->pcm_len <= MEM_BUDGET) {
+            *freeslot = (PcmEnt){h, o->pcm, o->pcm_len, o->channels, o->rate, 1, ++s_tick};
+            s_ent_bytes += o->pcm_len;
+            o->ent = freeslot;
+            return;
+        }
+        if (!lru) return;                               /* everything in use: keep it private */
+        free(lru->pcm); s_ent_bytes -= lru->len; lru->pcm = NULL;
+    }
+}
+static void pcm_release(Ov *o) {
+    if (o->ent) { lock(); o->ent->refs--; unlock(); o->ent = NULL; }
+    else free(o->pcm);
+    o->pcm = NULL;
+    o->pcm_mode = 0;
+}
 #define PCM_MAGIC 0x314D4350u      /* "PCM1" */
 typedef struct { uint32_t magic, channels, rate, len; } PcmHdr;
 typedef struct { const uint8_t *p; size_t n, pos; } MemSrc;
@@ -179,7 +227,19 @@ static int open_cached(Ov *o, const uint8_t *initial, uint32_t ibytes) {
     for (size_t i = 0; i < n; i++) { h ^= ogg[i]; h *= 0x100000001B3ull; }
     h ^= n; h *= 0x100000001B3ull;
     uint64_t t0 = host_time_us();
+    o->ent = NULL;
+    lock();
+    int mem = ent_use(o, h);
+    unlock();
+    if (mem) {
+        free(ogg);
+        s_mem_hits++;
+        s_cache_us += host_time_us() - t0;
+        o->pcm_mode = 1; o->pcm_pos = 0;
+        return 1;
+    }
     if (cache_load(o, h)) {
+        lock(); ent_add(o, h); unlock();
         free(ogg);
         s_hits++;
         s_cache_us += host_time_us() - t0;
@@ -195,6 +255,7 @@ static int open_cached(Ov *o, const uint8_t *initial, uint32_t ibytes) {
     ogg_int64_t total = ov_pcm_total(&ov, -1);
     size_t cap = total > 0 ? (size_t)total * o->channels * 2u : n * 12u, len = 0;
     uint8_t *pcm = malloc(cap + 4096);
+    if (!pcm) { ov_clear(&ov); free(ogg); if (o->file) cb_seek(o, start, SEEK_SET); return 0; }
     int bs;
     for (;;) {
         if (len + 4096 > cap) { cap = cap * 2 + 4096; uint8_t *np = realloc(pcm, cap + 4096); if (!np) break; pcm = np; }
@@ -210,6 +271,7 @@ static int open_cached(Ov *o, const uint8_t *initial, uint32_t ibytes) {
     s_bytes += len;
     o->pcm = pcm; o->pcm_len = (uint32_t)len; o->pcm_pos = 0; o->pcm_mode = 1;
     cache_store(o, h);
+    lock(); ent_add(o, h); unlock();
     return 1;
 }
 
@@ -218,7 +280,7 @@ void sub_00569CF0(void) {
     uint32_t f = ARG(0), vf = ARG(1), initial = ARG(2), ibytes = ARG(3);
     Ov *o = find(vf);
     if (o) {                                      /* reopened without ov_clear: drop the old stream */
-        if (o->pcm_mode) { free(o->pcm); o->pcm = NULL; o->pcm_mode = 0; } else ov_clear(&o->ov);
+        if (o->pcm_mode) pcm_release(o); else ov_clear(&o->ov);
     }
     else o = find(0);
     if (!o) { host_log("[CPU-bound: ogg] more than %d Ogg streams open at once", MAX_OV); CDECL_RET(-1); return; }
@@ -317,14 +379,14 @@ void sub_0056AA80(void) {
 void sub_00569050(void) {
     Ov *o = find(ARG(0));
     if (o) {
-        if (o->pcm_mode) { free(o->pcm); o->pcm = NULL; o->pcm_mode = 0; }
+        if (o->pcm_mode) pcm_release(o);
         else ov_clear(&o->ov);
         if (o->file) { uint32_t a[1] = {o->file}; host_call_guest_cdecl(G_FCLOSE, 1, a); }
         o->vf = 0;
         o->file = 0;
         if (s_files % 64 == 0 && s_files)
-            host_log("ogg (native): %u files (%u from the decoded cache in %.2f s, %u decoded now), %.1f MB decoded in %.2f s",
-                     s_files, s_hits, s_cache_us / 1e6, s_misses, s_bytes / 1048576.0, s_us / 1e6);
+            host_log("ogg (native): %u files (%u from memory, %u from the card, together %.2f s; %u decoded now), %.1f MB decoded in %.2f s",
+                     s_files, s_mem_hits, s_hits, s_cache_us / 1e6, s_misses, s_bytes / 1048576.0, s_us / 1e6);
     }
     CDECL_RET(0);
 }

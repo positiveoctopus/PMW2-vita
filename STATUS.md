@@ -38,7 +38,12 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    puntatori dei vertici) viene inviato a vitaGL solo quando cambia. PC: 0,4 -> 0,1 ms, immagine invariata.
 4. Caricamenti: cache del suono decodificato (ux0:data/pmw2/pcm/, ~37 MB). Il gioco apre gli stessi .ogg più
    volte (1024 aperture, solo ~6 MB di suono diverso): già alla prima partenza si decodifica 6 MB invece di 72 MB,
-   dalla seconda nulla (PC: 1024 file dalla cache in 0,02 s). Sulla Vita atteso ~3 s invece di ~36 s alla prima.
+   dalla seconda nulla (PC: 1024 file dalla cache in 0,02 s).
+   Prova 8 (Vita): suoni decodificati 6 MB in 3,5 s invece di 36 s, ma ogni lettura dalla memory card ~20 ms
+   (747 letture = 16 s), e crash entrando nel livello: le musiche (~2,9 MB di Ogg, ~33 MB decodificate) rientravano
+   nel limite di 4 MB e venivano decodificate intere all'apertura, senza controllo dell'allocazione. Corretto: limite
+   256 KB (solo effetti; musiche in streaming come prima), controllo dell'allocazione, e copia in RAM (fino a 32 MB)
+   dei suoni già decodificati: le riaperture non leggono più la memory card.
 3. Renderer su un secondo core: non ancora fatto, in attesa delle misure sulla Vita dei passi 1-2.
 
 ## Verificato solo nel cloud
