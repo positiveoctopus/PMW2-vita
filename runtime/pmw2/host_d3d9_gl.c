@@ -176,7 +176,7 @@ void d3d_gl_frame_check(uint32_t frame) {
 }
 
 /* ---- textures ---- */
-typedef struct { GLuint id; uint32_t version; uint32_t samp; } GLTex;   /* samp: sampler state the GL texture holds */
+typedef struct { GLuint id; uint32_t version; uint32_t samp; int kind; uint32_t levels; } GLTex;   /* samp: sampler state the GL texture holds */
 static GLTex s_tex[D3D_MAX_RES];
 
 static inline uint32_t argb_to_rgba(uint32_t c) {   /* D3DCOLOR (bytes B,G,R,A) -> bytes R,G,B,A */
@@ -237,9 +237,8 @@ static void dxt_decode(const uint8_t *src, uint32_t w, uint32_t h, uint32_t fmt,
         }
 }
 
-static void upload_level(const D3DRes *r, int target, int level, uint32_t mem) {
+static void upload_level(const D3DRes *r, int target, int level, const uint8_t *src) {
     uint32_t w = r->lw[level], h = r->lh[level], pitch = r->pitch[level];
-    const uint8_t *src = G2H(mem);
 #ifdef __vita__
     if (r->fmt == FMT_DXT1 || r->fmt == FMT_DXT3 || r->fmt == FMT_DXT5) {
         uint32_t *dst = (uint32_t *)conv_buf((size_t)w * h * 4);
@@ -296,29 +295,31 @@ static uint32_t tex_levels(const D3DRes *r) {     /* levels uploaded */
     return r->levels;
 #endif
 }
-static uint32_t tex_sample_levels(const D3DRes *r) {   /* levels the sampler sees (Vita: glGenerateMipmap) */
+static uint32_t tex_sample_levels(const GLTex *r) {   /* levels the sampler sees (Vita: glGenerateMipmap) */
 #ifdef __vita__
     return r->kind == RES_CUBE ? 1 : r->levels;
 #else
     return r->levels;
 #endif
 }
-static GLuint texture_for(uint32_t idx1) {
-    if (!idx1) return 0;
-    int i = (int)idx1 - 1;
-    D3DRes *r = &g_d3d_res[i];
-    if (r->kind != RES_TEXTURE && r->kind != RES_CUBE) return 0;
+/* Textures reach the renderer as commands with a copy of their data (CMD_TEX, recorded by the draw that first
+ * uses a new version): the render thread never reads the game's texture memory, which the game frees and
+ * reuses while loading a level (journal 12: the threaded renderer crashed when a level started). */
+static GLuint texture_for(uint32_t idx1) { return idx1 ? s_tex[idx1 - 1].id : 0; }
+static void exec_texture(int i, const D3DRes *r, const uint32_t *off, const uint8_t *base) {
     GLTex *t = &s_tex[i];
-    if (t->id && r->obj != 0 && t->version == r->version + 1u) return t->id;
     if (!t->id) { glGenTextures(1, &t->id); t->samp = 0xFFFFFFFFu; }
     S.bound[0] = S.bound[1] = 0xFFFFFFFFu;
+    t->kind = r->kind; t->levels = r->levels;
     if (r->kind == RES_CUBE) {
         glBindTexture(GL_TEXTURE_CUBE_MAP, t->id);
         for (int f = 0; f < 6; f++)
-            for (uint32_t l = 0; l < tex_levels(r); l++) upload_level(r, GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, (int)l, r->mem[f * D3D_MAX_LEVELS + (int)l]);
+            for (uint32_t l = 0; l < tex_levels(r); l++)
+                if (off[f * D3D_MAX_LEVELS + (int)l]) upload_level(r, GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, (int)l, base + off[f * D3D_MAX_LEVELS + (int)l]);
     } else {
         glBindTexture(GL_TEXTURE_2D, t->id);
-        for (uint32_t l = 0; l < tex_levels(r); l++) { upload_level(r, GL_TEXTURE_2D, (int)l, r->mem[l]); s_upload_bytes += r->lsize[l]; }
+        for (uint32_t l = 0; l < tex_levels(r); l++)
+            if (off[l]) { upload_level(r, GL_TEXTURE_2D, (int)l, base + off[l]); s_upload_bytes += r->lsize[l]; }
 #ifdef __vita__
         if (r->levels > 1) glGenerateMipmap(GL_TEXTURE_2D);
 #endif
@@ -326,8 +327,6 @@ static GLuint texture_for(uint32_t idx1) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)tex_levels(r) - 1);
 #endif
     }
-    t->version = r->version + 1u;
-    return t->id;
 }
 static void release_texture_now(int i) {
     if (s_tex[i].id) { glDeleteTextures(1, &s_tex[i].id); s_tex[i].id = 0; S.bound[0] = S.bound[1] = 0xFFFFFFFFu; }
@@ -593,7 +592,7 @@ static int apply_stages(void) {
             continue;
         }
         GLuint id = texture_for(R->tex[s]);
-        int cube = id && g_d3d_res[R->tex[s] - 1].kind == RES_CUBE;
+        int cube = id && s_tex[R->tex[s] - 1].kind == RES_CUBE;
         /* No texture on the stage: in D3D, D3DTA_TEXTURE then reads opaque white. PMW2's lit models use
          * colour = DIFFUSE, alpha = TEXTURE with no texture; vitaGL read alpha 0 there and the models vanished. */
         int white = !id;
@@ -606,7 +605,7 @@ static int apply_stages(void) {
         else { sh_cap(C_TEX0 + s, 1); glDisable(GL_TEXTURE_CUBE_MAP); }
 #endif
         if (S.bound[s] != id) { S.bound[s] = id; glBindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, id); }
-        if (!white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&g_d3d_res[R->tex[s] - 1]),
+        if (!white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&s_tex[R->tex[s] - 1]),
                                   &s_tex[R->tex[s] - 1].samp);
         uint32_t *ts = R->tss[s], *e = S.env[s];
         if (e[0] != ts[1] || e[1] != ts[2] || e[2] != ts[3] || e[3] != ts[4] || e[4] != ts[5] || e[5] != ts[6] || e[6] != R->rs[60]) {
@@ -861,7 +860,7 @@ static void conv_tex(CV *o, int t, const uint8_t *src, uint32_t stride, uint32_t
 static GLuint s_scratch_vbo, s_scratch_ibo;
 #endif
 typedef struct { uint32_t type, size; } CmdHdr;
-enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT };
+enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX };
 typedef struct { CmdHdr h; uint32_t state; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
                  uint32_t soff[16], sstride[16]; } CmdDraw;
 static void exec_draw(const CmdDraw *c, const uint8_t *base) {
@@ -1045,6 +1044,8 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 typedef struct { CmdHdr h; uint32_t state, count, rects, flags, color, stencil; float z; } CmdClear;
 typedef struct { CmdHdr h; int32_t i; } CmdRelTex;
 typedef struct { CmdHdr h; uint32_t frame; } CmdPresent;
+typedef struct { CmdHdr h; int32_t i; D3DRes r; uint32_t off[6 * D3D_MAX_LEVELS]; } CmdTex;
+static uint32_t s_tex_sent[D3D_MAX_RES], s_tex_obj[D3D_MAX_RES];   /* game side: texture version already sent */
 typedef struct { uint8_t *buf; uint32_t len, cap, state; } Arena;
 static Arena s_arena[2];
 static int s_rec, s_exec;                 /* arena the game records into, arena the render thread executes */
@@ -1101,6 +1102,7 @@ void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
 }
 void d3d_gl_release_texture(int i) {
+    s_tex_sent[i] = 0;
     if (s_threaded <= 0) { release_texture_now(i); return; }
     CmdRelTex c = {{CMD_RELTEX, 0}, i};
     uint32_t o = arena_reserve(CMD_RELTEX, sizeof c - sizeof(CmdHdr));
@@ -1108,6 +1110,29 @@ void d3d_gl_release_texture(int i) {
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
 }
 
+static void rec_texture(uint32_t idx1) {
+    if (!idx1) return;
+    int i = (int)idx1 - 1;
+    const D3DRes *r = &g_d3d_res[i];
+    if (r->kind != RES_TEXTURE && r->kind != RES_CUBE) return;
+    if (r->obj && s_tex_obj[i] == r->obj && s_tex_sent[i] == r->version + 1u) return;
+    static CmdTex c;
+    memset(&c, 0, sizeof c);
+    c.i = i;
+    c.r = *r;
+    int faces = r->kind == RES_CUBE ? 6 : 1;
+    for (int f = 0; f < faces; f++)
+        for (uint32_t l = 0; l < tex_levels(r) && l < D3D_MAX_LEVELS; l++) {
+            uint32_t m = r->mem[f * D3D_MAX_LEVELS + (int)l];
+            if (m && r->lsize[l]) c.off[f * D3D_MAX_LEVELS + (int)l] = rec_data(G2H(m), r->lsize[l]);
+        }
+    uint32_t o = arena_reserve(CMD_TEX, sizeof c - sizeof(CmdHdr));
+    c.h.type = CMD_TEX; c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
+    memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
+    s_tex_sent[i] = r->version + 1u;
+    s_tex_obj[i] = r->obj;
+    if (getenv("PMW2_TEXDBG")) { static uint32_t n; if (++n % 200 == 0) host_log("  texdbg: %u texture sends, last idx %d obj %x ver %u size %ux%u", n, i, r->obj, r->version, r->w, r->h); }
+}
 void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
@@ -1136,6 +1161,7 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     else { first = start; c.count = c.nv; }
     if (!c.count || c.count > 65536) return;
     c.indexed = (uint32_t)indexed;
+    for (int s = 0; s < 2; s++) if (g_d3d.tss[s][1] > 1) rec_texture(g_d3d.tex[s]);
     c.state = rec_state();
     for (int s = 0; s < 16; s++)               /* the vertices the draw reads, copied (the game rewrites them) */
         if (used & (1u << s)) {
@@ -1178,6 +1204,7 @@ static void exec_arena(Arena *a) {
             g_gl_draw_ticks += host_os_perf_counter() - t0;
             break; }
         case CMD_RELTEX: release_texture_now(((const CmdRelTex *)h)->i); break;
+        case CMD_TEX: { const CmdTex *c = (const CmdTex *)h; exec_texture(c->i, &c->r, c->off, a->buf); break; }
         case CMD_PRESENT: {
             void d3d_gl_apply_gamma(void), d3d_gl_frame_check(uint32_t);
             uint64_t t0 = host_os_perf_counter();

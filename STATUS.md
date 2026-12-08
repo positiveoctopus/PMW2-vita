@@ -57,7 +57,11 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
 3. Renderer su un secondo core: il thread del gioco registra ogni fotogramma (disegni con copia dei vertici, degli
    indici e dello stato usato; clear; rilascio texture; flip) e un secondo thread lo esegue mentre il gioco calcola il
    successivo (un fotogramma di ritardo). PC: immagine uguale con e senza thread, 0 errori GL. Disattivabile:
-   file ux0:data/pmw2/nothread (Vita) o PMW2_NOTHREAD=1 (PC). Sulla Vita: da verificare.
+   file ux0:data/pmw2/nothread (Vita) o PMW2_NOTHREAD=1 (PC).
+   Prova 12 (Vita): menu a 30 fps fissi (gioco 17 ms, disegno 12 ms sul secondo core), poi crash senza dump
+   all'avvio del livello. Causa probabile: il thread di disegno leggeva le texture nella memoria del gioco mentre il
+   caricamento le liberava e riusava. Corretto: le texture passano anch'esse come comandi con una copia dei dati;
+   il thread di disegno non legge più la memoria del gioco.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
