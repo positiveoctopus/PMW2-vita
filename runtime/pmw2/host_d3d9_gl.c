@@ -24,7 +24,19 @@ static int s_rt_w, s_rt_h;
 static int s_skip_rt;            /* drawing into a render target other than the back buffer (not handled yet) */
 static uint32_t s_unsupported_logged[8];
 uint32_t g_gl_dbg[9];   /* drawn, skipped: render target, no position, unbound stream, rhw, lit, decl, indexed; culled */
-uint32_t g_gl_vis[4];   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
+uint32_t g_gl_vis[4];
+/* What the renderer reads of the game's Direct3D state, copied at each draw (the render thread runs a frame
+ * behind the game, which keeps changing g_d3d). Only stages 0 and 1 are drawn. */
+typedef struct {
+    uint32_t rs[256];
+    uint32_t ss[2][14], tss[2][33], tex[2];
+    float view[16], proj[16], world[16];
+    uint32_t viewport[6];
+    int32_t scissor[4];
+    float material[17];
+    uint32_t light[8][26], light_on[8];
+} RState;
+static const RState *R;     /* state of the command being executed */   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
 static uint32_t s_gl_err_first;
 
 /* ---- GL state shadow ----
@@ -59,12 +71,12 @@ static inline void sh_active(int u) { if (S.active != u) { S.active = u; glActiv
 static void clip_check(const float (*pos)[4], uint32_t stride_f, uint32_t n, int rhw) {
     int inside = 0, behind = 1;
     uint32_t step = n > 32 ? n / 32 : 1;
-    const float *W = g_d3d.xf[256], *V = g_d3d.xf[2], *P = g_d3d.xf[3];
+    const float *W = R->world, *V = R->view, *P = R->proj;
     for (uint32_t i = 0; i < n; i += step) {
         const float *v = (const float *)((const char *)pos + (size_t)i * stride_f);
         float c[4];
         if (rhw) {
-            float X = (float)g_d3d.viewport[0], Y = (float)g_d3d.viewport[1], Wd = (float)g_d3d.viewport[2], H = (float)g_d3d.viewport[3];
+            float X = (float)R->viewport[0], Y = (float)R->viewport[1], Wd = (float)R->viewport[2], H = (float)R->viewport[3];
             int in = v[0] >= X && v[0] <= X + Wd && v[1] >= Y && v[1] <= Y + H;
             inside |= in; behind = 0;
             if (in) break;
@@ -317,7 +329,7 @@ static GLuint texture_for(uint32_t idx1) {
     t->version = r->version + 1u;
     return t->id;
 }
-void d3d_gl_release_texture(int i) {
+static void release_texture_now(int i) {
     if (s_tex[i].id) { glDeleteTextures(1, &s_tex[i].id); s_tex[i].id = 0; S.bound[0] = S.bound[1] = 0xFFFFFFFFu; }
 }
 
@@ -406,17 +418,17 @@ static inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static inline void rgba_f(uint32_t c, float o[4]) { o[0] = (c & 255) / 255.0f; o[1] = ((c >> 8) & 255) / 255.0f; o[2] = ((c >> 16) & 255) / 255.0f; o[3] = (c >> 24) / 255.0f; }
 typedef struct { int type; float pos[3], dir[3], dif[4], spe[4], amb[4], range, falloff, a0, a1, a2, cos_th, cos_ph; } LightV;
 static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_t n, int has_c0, int has_c1) {
-    const uint32_t *rs = g_d3d.rs;
+    const uint32_t *rs = R->rs;
     float WV[16];
-    mat_mul(g_d3d.xf[256], g_d3d.xf[2], WV);
-    const float *V = g_d3d.xf[2];
+    mat_mul(R->world, R->view, WV);
+    const float *V = R->view;
     LightV L[8];
     int nl = 0;
     for (int i = 0; i < 8; i++) {
-        if (!g_d3d.light_on[i]) continue;
-        const float *l = (const float *)g_d3d.light[i];
+        if (!R->light_on[i]) continue;
+        const float *l = (const float *)R->light[i];
         LightV *o = &L[nl++];
-        o->type = (int)g_d3d.light[i][0];
+        o->type = (int)R->light[i][0];
         memcpy(o->dif, l + 1, 16); memcpy(o->spe, l + 5, 16); memcpy(o->amb, l + 9, 16);
         for (int k = 0; k < 3; k++) {
             o->pos[k] = l[13] * V[k] + l[14] * V[4 + k] + l[15] * V[8 + k] + V[12 + k];
@@ -427,7 +439,7 @@ static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_
         o->range = l[19]; o->falloff = l[20]; o->a0 = l[21]; o->a1 = l[22]; o->a2 = l[23];
         o->cos_th = cosf(l[24] * 0.5f); o->cos_ph = cosf(l[25] * 0.5f);
     }
-    const float *m = g_d3d.material;                 /* Diffuse, Ambient, Specular, Emissive, Power */
+    const float *m = R->material;                 /* Diffuse, Ambient, Specular, Emissive, Power */
     float gamb[4]; rgba_f(argb_to_rgba(rs[139]), gamb);
     int cv = rs[141] != 0, spec_on = rs[29] != 0;
     uint32_t src_d = rs[145], src_s = rs[146], src_a = rs[147], src_e = rs[148];
@@ -503,7 +515,7 @@ static GLenum blend_factor(uint32_t b) {
     }
     return GL_ONE;
 }
-static float rsf(int n) { float f; memcpy(&f, &g_d3d.rs[n], 4); return f; }
+static float rsf(int n) { float f; memcpy(&f, &R->rs[n], 4); return f; }
 static void color4(uint32_t c, float o[4]) { o[0] = ((c >> 16) & 255) / 255.0f; o[1] = ((c >> 8) & 255) / 255.0f; o[2] = (c & 255) / 255.0f; o[3] = (c >> 24) / 255.0f; }
 
 static void combine_src(GLenum which_src, GLenum which_op, uint32_t arg, int stage, int alpha) {
@@ -523,7 +535,7 @@ static void combine_src(GLenum which_src, GLenum which_op, uint32_t arg, int sta
 }
 /* one D3D texture stage operation -> GL_COMBINE for RGB (alpha=0) or alpha (alpha=1); returns 0 = disabled */
 static int setup_combine(int stage, int alpha) {
-    uint32_t *ts = g_d3d.tss[stage];
+    uint32_t *ts = R->tss[stage];
     uint32_t op = alpha ? ts[4] : ts[1], a1 = alpha ? ts[5] : ts[2], a2 = alpha ? ts[6] : ts[3];
     GLenum mode = alpha ? GL_COMBINE_ALPHA : GL_COMBINE_RGB;
     GLenum s0 = alpha ? GL_SRC0_ALPHA : GL_SRC0_RGB, s1 = alpha ? GL_SRC1_ALPHA : GL_SRC1_RGB, s2 = alpha ? GL_SRC2_ALPHA : GL_SRC2_RGB;
@@ -556,7 +568,7 @@ static int setup_combine(int stage, int alpha) {
     return 1;
 }
 static void apply_sampler(int s, GLenum target, uint32_t levels, uint32_t *cache) {
-    uint32_t *ss = g_d3d.ss[s];
+    uint32_t *ss = R->ss[s];
     uint32_t key = (ss[1] & 7) | (ss[2] & 7) << 3 | (ss[5] >= 2) << 6 | (ss[6] >= 2) << 7 | (levels > 1 ? ss[7] & 3 : 0) << 8;
     if (*cache == key) return;
     *cache = key;
@@ -576,12 +588,12 @@ static GLuint s_white_tex;
 static int apply_stages(void) {
     int n = 0;
     for (int s = 0; s < 2; s++) {
-        if (g_d3d.tss[s][1] <= 1 || (s > 0 && n < s)) {
+        if (R->tss[s][1] <= 1 || (s > 0 && n < s)) {
             if (S.cap[C_TEX0 + s] != 0) { sh_active(s); sh_cap(C_TEX0 + s, 0); CUBE_ENABLE(glDisable); }
             continue;
         }
-        GLuint id = texture_for(g_d3d.tex[s]);
-        int cube = id && g_d3d_res[g_d3d.tex[s] - 1].kind == RES_CUBE;
+        GLuint id = texture_for(R->tex[s]);
+        int cube = id && g_d3d_res[R->tex[s] - 1].kind == RES_CUBE;
         /* No texture on the stage: in D3D, D3DTA_TEXTURE then reads opaque white. PMW2's lit models use
          * colour = DIFFUSE, alpha = TEXTURE with no texture; vitaGL read alpha 0 there and the models vanished. */
         int white = !id;
@@ -594,19 +606,19 @@ static int apply_stages(void) {
         else { sh_cap(C_TEX0 + s, 1); glDisable(GL_TEXTURE_CUBE_MAP); }
 #endif
         if (S.bound[s] != id) { S.bound[s] = id; glBindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, id); }
-        if (!white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&g_d3d_res[g_d3d.tex[s] - 1]),
-                                  &s_tex[g_d3d.tex[s] - 1].samp);
-        uint32_t *ts = g_d3d.tss[s], *e = S.env[s];
-        if (e[0] != ts[1] || e[1] != ts[2] || e[2] != ts[3] || e[3] != ts[4] || e[4] != ts[5] || e[5] != ts[6] || e[6] != g_d3d.rs[60]) {
-            e[0] = ts[1]; e[1] = ts[2]; e[2] = ts[3]; e[3] = ts[4]; e[4] = ts[5]; e[5] = ts[6]; e[6] = g_d3d.rs[60];
+        if (!white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&g_d3d_res[R->tex[s] - 1]),
+                                  &s_tex[R->tex[s] - 1].samp);
+        uint32_t *ts = R->tss[s], *e = S.env[s];
+        if (e[0] != ts[1] || e[1] != ts[2] || e[2] != ts[3] || e[3] != ts[4] || e[4] != ts[5] || e[5] != ts[6] || e[6] != R->rs[60]) {
+            e[0] = ts[1]; e[1] = ts[2]; e[2] = ts[3]; e[3] = ts[4]; e[4] = ts[5]; e[5] = ts[6]; e[6] = R->rs[60];
             float tf[4];
-            color4(g_d3d.rs[60], tf);
+            color4(R->rs[60], tf);
             glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
             glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, tf);
             setup_combine(s, 0);
             setup_combine(s, 1);
         }
-        s_stage_tc[s] = (int)(g_d3d.tss[s][11] & 7u);
+        s_stage_tc[s] = (int)(R->tss[s][11] & 7u);
         n = s + 1;
     }
     return n;
@@ -626,14 +638,14 @@ static void light1(GLenum l, GLenum p, float v) {
 }
 static void apply_lights(void) {
     glMatrixMode(GL_MODELVIEW);
-    glLoadMatrixf(g_d3d.xf[2]);                              /* lights are given in world space */
+    glLoadMatrixf(R->view);                              /* lights are given in world space */
     S.xf_rhw = -1;
     for (int i = 0; i < 8; i++) {
         GLenum L = GL_LIGHT0 + (GLenum)i;
-        if (!g_d3d.light_on[i]) { glDisable(L); continue; }
+        if (!R->light_on[i]) { glDisable(L); continue; }
         glEnable(L);
-        const float *l = (const float *)g_d3d.light[i];
-        uint32_t type = g_d3d.light[i][0];
+        const float *l = (const float *)R->light[i];
+        uint32_t type = R->light[i][0];
         glLightfv(L, GL_DIFFUSE, l + 1);
         glLightfv(L, GL_SPECULAR, l + 5);
         glLightfv(L, GL_AMBIENT, l + 9);
@@ -662,7 +674,7 @@ static void apply_lights(void) {
 }
 
 static void apply_state(int lit, int has_color) {
-    uint32_t *rs = g_d3d.rs;
+    uint32_t *rs = R->rs;
     sh_cap(C_DEPTH, rs[7] != 0);
     if (rs[7]) { uint32_t f = rs[23] < 9 ? rs[23] : 8; if (S.depthfunc != f) { S.depthfunc = f; glDepthFunc(k_cmp[f]); } }
     if (S.depthmask != (rs[14] != 0)) { S.depthmask = rs[14] != 0; glDepthMask(rs[14] ? GL_TRUE : GL_FALSE); }
@@ -689,7 +701,7 @@ static void apply_state(int lit, int has_color) {
         sh_cap(C_LIGHTING, 1);
         float amb[4]; color4(rs[139], amb);
         glLightModelfv(GL_LIGHT_MODEL_AMBIENT, amb);
-        const float *m = g_d3d.material;           /* Diffuse, Ambient, Specular, Emissive, Power */
+        const float *m = R->material;           /* Diffuse, Ambient, Specular, Emissive, Power */
         int cv = rs[141] && has_color;
         glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, m);
         glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, m + 4);
@@ -705,7 +717,7 @@ static void apply_state(int lit, int has_color) {
 }
 
 static void apply_viewport(void) {
-    uint32_t *v = g_d3d.viewport;
+    uint32_t *v = R->viewport;
     float mn, mx;
     memcpy(&mn, &v[4], 4); memcpy(&mx, &v[5], 4);
     if (memcmp(S.vp, v, 24)) {
@@ -713,25 +725,25 @@ static void apply_viewport(void) {
         glViewport((GLint)v[0], s_rt_h - (GLint)v[1] - (GLint)v[3], (GLsizei)v[2], (GLsizei)v[3]);
         glDepthRange(mn, mx);
     }
-    sh_cap(C_SCISSOR, g_d3d.rs[174] != 0);
-    if (g_d3d.rs[174]) {                                 /* SCISSORTESTENABLE */
-        int32_t *s = g_d3d.scissor;
+    sh_cap(C_SCISSOR, R->rs[174] != 0);
+    if (R->rs[174]) {                                 /* SCISSORTESTENABLE */
+        int32_t *s = R->scissor;
         if (memcmp(S.sc, s, 16)) { memcpy(S.sc, s, 16); glScissor(s[0], s_rt_h - s[3], s[2] - s[0], s[3] - s[1]); }
     }
 }
 
 static void apply_transforms(int rhw) {
     if (rhw) {
-        if (S.xf_rhw == 1 && !memcmp(S.xf_vp, g_d3d.viewport, 16)) return;
-        S.xf_rhw = 1; memcpy(S.xf_vp, g_d3d.viewport, 16);
+        if (S.xf_rhw == 1 && !memcmp(S.xf_vp, R->viewport, 16)) return;
+        S.xf_rhw = 1; memcpy(S.xf_vp, R->viewport, 16);
     } else {
-        if (S.xf_rhw == 0 && !memcmp(S.xf_p, g_d3d.xf[3], 64) && !memcmp(S.xf_v, g_d3d.xf[2], 64) && !memcmp(S.xf_w, g_d3d.xf[256], 64)) return;
-        S.xf_rhw = 0; memcpy(S.xf_p, g_d3d.xf[3], 64); memcpy(S.xf_v, g_d3d.xf[2], 64); memcpy(S.xf_w, g_d3d.xf[256], 64);
+        if (S.xf_rhw == 0 && !memcmp(S.xf_p, R->proj, 64) && !memcmp(S.xf_v, R->view, 64) && !memcmp(S.xf_w, R->world, 64)) return;
+        S.xf_rhw = 0; memcpy(S.xf_p, R->proj, 64); memcpy(S.xf_v, R->view, 64); memcpy(S.xf_w, R->world, 64);
     }
     glMatrixMode(GL_PROJECTION);
     if (rhw) {
         /* screen-space vertices: x,y in pixels of the viewport's render target, z 0..1 */
-        float W = (float)g_d3d.viewport[2], H = (float)g_d3d.viewport[3], X = (float)g_d3d.viewport[0], Y = (float)g_d3d.viewport[1];
+        float W = (float)R->viewport[2], H = (float)R->viewport[3], X = (float)R->viewport[0], Y = (float)R->viewport[1];
         float m[16] = {2.0f / W, 0, 0, 0, 0, -2.0f / H, 0, 0, 0, 0, 2.0f, 0,
                        -1.0f - 2.0f * X / W, 1.0f + 2.0f * Y / H, -1.0f, 1.0f};
         glLoadMatrixf(m);
@@ -740,10 +752,10 @@ static void apply_transforms(int rhw) {
     } else {
         static const float zfix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, -1, 1};
         glLoadMatrixf(zfix);
-        glMultMatrixf(g_d3d.xf[3]);
+        glMultMatrixf(R->proj);
         glMatrixMode(GL_MODELVIEW);
-        glLoadMatrixf(g_d3d.xf[2]);
-        glMultMatrixf(g_d3d.xf[256]);
+        glLoadMatrixf(R->view);
+        glMultMatrixf(R->world);
     }
 }
 
@@ -769,8 +781,7 @@ void d3d_gl_set_targets(void) {
     s_skip_rt = g_d3d.rt[0] != (uint32_t)g_d3d_backbuffer_idx1;
 }
 
-void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) {
-    if (!s_ready || s_skip_rt) return;
+static void exec_clear(uint32_t count, const uint8_t *rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) {
     float c[4]; color4(color, c);
     glClearColor(c[0], c[1], c[2], c[3]);
     glClearDepth(z);
@@ -779,12 +790,13 @@ void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color
     glColorMask(1, 1, 1, 1);
     GLbitfield b = ((flags & 1) ? GL_COLOR_BUFFER_BIT : 0) | ((flags & 2) ? GL_DEPTH_BUFFER_BIT : 0) | ((flags & 4) ? GL_STENCIL_BUFFER_BIT : 0);
     apply_viewport();
-    uint32_t *v = g_d3d.viewport;
+    uint32_t *v = R->viewport;
     glEnable(GL_SCISSOR_TEST);
-    if (count && rects) {
+    if (count) {
         for (uint32_t i = 0; i < count; i++) {
-            int32_t x1 = (int32_t)MEM32(rects + 16 * i), y1 = (int32_t)MEM32(rects + 16 * i + 4);
-            int32_t x2 = (int32_t)MEM32(rects + 16 * i + 8), y2 = (int32_t)MEM32(rects + 16 * i + 12);
+            int32_t r_[4]; memcpy(r_, rects + 16 * i, 16);
+            int32_t x1 = r_[0], y1 = r_[1];
+            int32_t x2 = r_[2], y2 = r_[3];
             glScissor(x1, s_rt_h - y2, x2 - x1, y2 - y1);
             glClear(b);
         }
@@ -810,18 +822,10 @@ static GLenum prim_mode(uint32_t type, uint32_t count, uint32_t *nverts) {
 }
 
 /* vbase: guest address of vertex 0 of stream 0 (and stride), for UP draws; otherwise the stream bindings */
-static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
-                      uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt);
-uint64_t g_gl_draw_ticks;
+uint64_t g_gl_draw_ticks;   /* render thread: time executing draws and clears */
 uint64_t g_gl_t[3];         /* inside the renderer: vertices (read + light), GL state, vertex submit + draw */
 static uint64_t s_tmark;
-#define TMARK(i) do { uint64_t n_ = host_os_perf_counter(); g_gl_t[i] += n_ - s_tmark; s_tmark = n_; } while (0)   /* time spent in the renderer (host_os_perf_counter ticks), read by Present's report */
-void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
-                 uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
-    uint64_t t0 = host_os_perf_counter();
-    draw_impl(type, base_vertex, min_index, num_vertices, start, prims, indexed, up_vdata, up_stride, up_idata, up_ifmt);
-    g_gl_draw_ticks += host_os_perf_counter() - t0;
-}
+#define TMARK(i) do { uint64_t n_ = host_os_perf_counter(); g_gl_t[i] += n_ - s_tmark; s_tmark = n_; } while (0)
 /* ---- vertex conversion ----
  * PMW2 rewrites nearly every vertex buffer each frame (all are D3DUSAGE_DYNAMIC; a cache of converted buffers
  * got no hits), so every draw is converted. Kept cheap: one compact interleaved vertex (32 bytes), converted
@@ -856,40 +860,24 @@ static void conv_tex(CV *o, int t, const uint8_t *src, uint32_t stride, uint32_t
 #ifdef __vita__
 static GLuint s_scratch_vbo, s_scratch_ibo;
 #endif
-static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
-                      uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
-    if (!s_ready || !prims) return;
+typedef struct { uint32_t type, size; } CmdHdr;
+enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT };
+typedef struct { CmdHdr h; uint32_t state; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
+                 uint32_t soff[16], sstride[16]; } CmdDraw;
+static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     s_tmark = host_os_perf_counter();
-    if (s_skip_rt) { g_gl_dbg[1]++; return; }
-    Layout L;
-    if (g_d3d.decl) layout_decl(g_d3d.decl, &L);
-    else layout_fvf(g_d3d.fvf, &L);
-    if (!L.a[A_POS].present) { g_gl_dbg[2]++; return; }
-    uint32_t nv;
-    GLenum mode = prim_mode(type, prims, &nv);
-    if (!nv) return;
-
-    uint32_t sbase[16], sstride[16];
-    for (int s = 0; s < 16; s++) {
-        sbase[s] = 0; sstride[s] = 0;
-        if (up_vdata && s == 0) { sbase[0] = up_vdata; sstride[0] = up_stride; continue; }
-        uint32_t vb = g_d3d.stream[s].vb;
-        if (vb) { sbase[s] = g_d3d_res[vb - 1].data + g_d3d.stream[s].offset; sstride[s] = g_d3d.stream[s].stride; }
-    }
-    for (int k = 0; k < A_COUNT; k++)
-        if (L.a[k].present && !sbase[L.a[k].stream]) { g_gl_dbg[3]++; return; }          /* unbound stream */
-    /* vertex range to convert */
-    uint32_t first, count;
-    if (indexed) { first = (uint32_t)((int32_t)min_index + base_vertex); count = num_vertices; }
-    else { first = start; count = nv; }
-    if (!count || count > 65536) return;
+    Layout L = c->L;
+    GLenum mode = c->mode;
+    uint32_t nv = c->nv, count = c->count, first = 0;
+    int indexed = (int)c->indexed;
+    const uint32_t *sstride = c->sstride;
     if (count > s_vtx_cap) {
         s_vtx_cap = count + 1024;
         s_vtx = realloc(s_vtx, sizeof(CV) * s_vtx_cap);
         s_nrm = realloc(s_nrm, 12u * s_vtx_cap);
         s_c1 = realloc(s_c1, 4u * s_vtx_cap);
     }
-#define SRC(a) ((const uint8_t *)G2H(sbase[(a)->stream] + first * sstride[(a)->stream] + (a)->offset))
+#define SRC(a) (base + c->soff[(a)->stream] + (a)->offset)
     const Attr *a = &L.a[A_POS];
     conv_pos(s_vtx, SRC(a), sstride[a->stream], count, a->type);
     /* Off-screen culling: the box around the vertices, projected; when all 8 corners are outside the same side of
@@ -902,8 +890,8 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
             for (int k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
         }
         float WV[16], M[16];
-        mat_mul(g_d3d.xf[256], g_d3d.xf[2], WV);
-        mat_mul(WV, g_d3d.xf[3], M);
+        mat_mul(R->world, R->view, WV);
+        mat_mul(WV, R->proj, M);
         uint32_t all_out = 63;
         for (int c = 0; c < 8 && all_out; c++) {
             float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2], v[4];
@@ -917,11 +905,11 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
     if (a->present) conv_color(&s_vtx[0].c0, sizeof(CV) / 4, SRC(a), sstride[a->stream], count, a->type);
     else for (uint32_t i = 0; i < count; i++) s_vtx[i].c0 = 0xFFFFFFFFu;
     for (int t = 0; t < 2; t++) {                    /* stage t reads the texcoord set given by TEXCOORDINDEX */
-        a = &L.a[A_TEX0 + (g_d3d.tss[t][11] & 7u)];
+        a = &L.a[A_TEX0 + (R->tss[t][11] & 7u)];
         if (a->present) conv_tex(s_vtx, t, SRC(a), sstride[a->stream], count, a->type);
         else for (uint32_t i = 0; i < count; i++) { s_vtx[i].t[t][0] = 0; s_vtx[i].t[t][1] = 0; }
     }
-    int lit = !L.rhw && g_d3d.rs[137] && L.a[A_NORMAL].present;
+    int lit = !L.rhw && R->rs[137] && L.a[A_NORMAL].present;
     {   /* CPU visibility check (journal "where they land"): every 16th frame only */
         extern volatile uint32_t g_host_frames;
         if ((g_host_frames & 15) == 0) clip_check((const float (*)[4])s_vtx[0].pos, sizeof(CV), count, L.rhw);
@@ -942,7 +930,7 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
     }
 #undef SRC
     TMARK(0);
-    g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[6] += g_d3d.decl != 0; g_gl_dbg[7] += indexed;
+    g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[7] += indexed;
     apply_viewport();
     apply_state(lit, L.a[A_COLOR0].present);
     apply_stages();
@@ -951,7 +939,7 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
         static int on = -1; if (on < 0) { const char *e = getenv("PMW2_STATS"); on = e && *e == '1'; }
         if (on) {
             static uint32_t key[64], cnt[64], nkeys, total;
-            uint32_t *t0 = g_d3d.tss[0], *t1 = g_d3d.tss[1], *rs = g_d3d.rs;
+            uint32_t *t0 = R->tss[0], *t1 = R->tss[1], *rs = R->rs;
             uint32_t k = t0[1] | t0[2] << 5 | t0[3] << 10 | t0[4] << 15 | t1[1] << 20 | (rs[27] ? 1u : 0u) << 25 | (lit_draw ? 1u : 0u) << 26 | (uint32_t)(rs[28] != 0) << 27;
             uint32_t i; for (i = 0; i < nkeys && key[i] != k; i++) {}
             if (i == nkeys && nkeys < 64) { key[nkeys] = k; cnt[nkeys++] = 0; }
@@ -962,12 +950,6 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
         }
     }
     if (S.white != 1) { S.white = 1; glColor4f(1, 1, 1, 1); }
-    if (getenv("PMW2_BLENDDBG")) { static uint32_t nb, nt, ntc; uint32_t pz = g_d3d.fvf & 0x400E;
-        nt++; if (!g_d3d.decl && pz >= 0x6 && pz <= 0xE) nb++; if ((g_d3d.tss[0][11] >> 16) || (g_d3d.tss[1][11] >> 16)) ntc++;
-        if (nt % 50000 == 0) host_log("  blenddbg: %u draws, %u with blend weights, vertexblend rs151=%u, %u with texcoord generation", nt, nb, g_d3d.rs[151], ntc); }
-#ifndef __vita__
-    if (getenv("PMW2_TESTCLAMP")) glEnable(0x864F /* GL_DEPTH_CLAMP */);
-#endif
     { static int dbg = -1; if (dbg < 0) { const char *e = getenv("PMW2_GLDBG"); dbg = e ? atoi(e) : 0; }
       if (dbg) {
       if (dbg & 1) glDisable(GL_CULL_FACE);
@@ -981,13 +963,7 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
     /* indices, rebased to the converted range */
     uint16_t *idx = NULL;
     if (indexed) {
-        uint32_t ib = up_idata, fmt = up_ifmt;
-        if (!up_idata) {
-            if (!g_d3d.ib) return;
-            D3DRes *r = &g_d3d_res[g_d3d.ib - 1];
-            fmt = r->fmt;
-            ib = r->data + start * (fmt == 102 ? 4u : 2u);
-        }
+        uint32_t fmt = c->ifmt;
 #ifdef __vita__
         idx = vglAllocFromScratch(2u * nv);
         if (!idx) return;
@@ -995,17 +971,17 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
         if (nv > s_idx_cap) { s_idx_cap = nv + 1024; s_idx = realloc(s_idx, 2u * s_idx_cap); }
         idx = s_idx;
 #endif
-        int32_t off = (up_idata ? 0 : base_vertex) - (int32_t)first;
+        int32_t off = c->ioff;
         uint32_t last = count - 1;
         if (fmt != 102) {
-            const uint16_t *src = G2H(ib);
+            const uint16_t *src = (const uint16_t *)(base + c->idata);
             if (off == 0) for (uint32_t i = 0; i < nv; i++) { uint32_t x = src[i]; idx[i] = (uint16_t)(x > last ? last : x); }
             else for (uint32_t i = 0; i < nv; i++) {
                 int32_t v = (int32_t)src[i] + off;
                 idx[i] = (uint16_t)(v < 0 ? 0 : (uint32_t)v > last ? last : (uint32_t)v);
             }
         } else {
-            const uint32_t *src = G2H(ib);
+            const uint32_t *src = (const uint32_t *)(base + c->idata);
             for (uint32_t i = 0; i < nv; i++) {
                 int32_t v = (int32_t)src[i] + off;
                 idx[i] = (uint16_t)(v < 0 ? 0 : (uint32_t)v > last ? last : (uint32_t)v);
@@ -1059,4 +1035,202 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
 #endif
     TMARK(2);
 }
+
+/* ---- render thread ----
+ * The game thread records each frame (draws with a copy of their vertices and indices and of the state they
+ * use, clears, texture releases, the flip) and a second core executes it while the game computes the next
+ * frame. The game waits only when the renderer is a whole frame behind. Measured in journal 9: game ~60 ms
+ * and renderer ~55 ms per frame, one after the other on one core.
+ * PMW2_NOTHREAD=1 (PC) or a file ux0:data/pmw2/nothread (Vita): everything on the game thread, as before. */
+typedef struct { CmdHdr h; uint32_t state, count, rects, flags, color, stencil; float z; } CmdClear;
+typedef struct { CmdHdr h; int32_t i; } CmdRelTex;
+typedef struct { CmdHdr h; uint32_t frame; } CmdPresent;
+typedef struct { uint8_t *buf; uint32_t len, cap, state; } Arena;
+static Arena s_arena[2];
+static int s_rec, s_exec;                 /* arena the game records into, arena the render thread executes */
+static RState s_last_state;
+static int s_threaded = -1;
+static volatile int s_busy;
+static HostEvent *s_go, *s_done;
+uint64_t g_gl_swap_ticks, g_gl_wait_ticks;  /* render thread: flip; game thread: waiting for the renderer */
+int g_gl_thread_on;
+
+static uint32_t arena_reserve(uint32_t type, uint32_t n) {   /* record of n payload bytes; returns its offset */
+    Arena *a = &s_arena[s_rec];
+    uint32_t size = (uint32_t)((sizeof(CmdHdr) + n + 7u) & ~7u);
+    if (a->len + size > a->cap) {
+        a->cap = (a->len + size) * 2 + (1u << 20);
+        a->buf = realloc(a->buf, a->cap);
+    }
+    CmdHdr *h = (CmdHdr *)(a->buf + a->len);
+    h->type = type; h->size = size;
+    uint32_t o = a->len;
+    a->len += size;
+    return o;
+}
+static uint32_t rec_data(const void *p, uint32_t n) {       /* payload offset */
+    uint32_t o = arena_reserve(CMD_DATA, n) + (uint32_t)sizeof(CmdHdr);
+    memcpy(s_arena[s_rec].buf + o, p, n);
+    return o;
+}
+static uint32_t rec_state(void) {
+    RState st;
+    memcpy(st.rs, g_d3d.rs, sizeof st.rs);
+    memcpy(st.ss, g_d3d.ss, sizeof st.ss);
+    memcpy(st.tss, g_d3d.tss, sizeof st.tss);
+    memcpy(st.tex, g_d3d.tex, sizeof st.tex);
+    memcpy(st.view, g_d3d.xf[2], 64); memcpy(st.proj, g_d3d.xf[3], 64); memcpy(st.world, g_d3d.xf[256], 64);
+    memcpy(st.viewport, g_d3d.viewport, sizeof st.viewport);
+    memcpy(st.scissor, g_d3d.scissor, sizeof st.scissor);
+    memcpy(st.material, g_d3d.material, sizeof st.material);
+    memcpy(st.light, g_d3d.light, sizeof st.light);
+    memcpy(st.light_on, g_d3d.light_on, sizeof st.light_on);
+    Arena *a = &s_arena[s_rec];
+    if (a->state && !memcmp(&st, &s_last_state, sizeof st)) return a->state;
+    s_last_state = st;
+    a->state = rec_data(&st, sizeof st);
+    return a->state;
+}
+
+void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) {
+    if (!s_ready || s_skip_rt) return;
+    CmdClear c = {{CMD_CLEAR, 0}, rec_state(), rects ? count : 0, 0, flags, color, stencil, z};
+    if (c.count) c.rects = rec_data(G2H(rects), 16u * c.count);
+    uint32_t o = arena_reserve(CMD_CLEAR, sizeof c - sizeof(CmdHdr));
+    c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
+    memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
+}
+void d3d_gl_release_texture(int i) {
+    if (s_threaded <= 0) { release_texture_now(i); return; }
+    CmdRelTex c = {{CMD_RELTEX, 0}, i};
+    uint32_t o = arena_reserve(CMD_RELTEX, sizeof c - sizeof(CmdHdr));
+    c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
+    memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
+}
+
+void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
+                 uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
+    if (!s_ready || !prims) return;
+    if (s_skip_rt) { g_gl_dbg[1]++; return; }
+    CmdDraw c;
+    memset(&c, 0, sizeof c);
+    if (g_d3d.decl) layout_decl(g_d3d.decl, &c.L);
+    else layout_fvf(g_d3d.fvf, &c.L);
+    if (!c.L.a[A_POS].present) { g_gl_dbg[2]++; return; }
+    c.mode = prim_mode(type, prims, &c.nv);
+    if (!c.nv) return;
+    uint32_t sbase[16], used = 0;
+    for (int s = 0; s < 16; s++) {
+        sbase[s] = 0;
+        if (up_vdata && s == 0) { sbase[0] = up_vdata; c.sstride[0] = up_stride; continue; }
+        uint32_t vb = g_d3d.stream[s].vb;
+        if (vb) { sbase[s] = g_d3d_res[vb - 1].data + g_d3d.stream[s].offset; c.sstride[s] = g_d3d.stream[s].stride; }
+    }
+    for (int k = 0; k < A_COUNT; k++)
+        if (c.L.a[k].present) {
+            if (!sbase[c.L.a[k].stream]) { g_gl_dbg[3]++; return; }          /* unbound stream */
+            used |= 1u << c.L.a[k].stream;
+        }
+    uint32_t first;
+    if (indexed) { first = (uint32_t)((int32_t)min_index + base_vertex); c.count = num_vertices; }
+    else { first = start; c.count = c.nv; }
+    if (!c.count || c.count > 65536) return;
+    c.indexed = (uint32_t)indexed;
+    c.state = rec_state();
+    for (int s = 0; s < 16; s++)               /* the vertices the draw reads, copied (the game rewrites them) */
+        if (used & (1u << s)) {
+            uint32_t n = c.sstride[s] ? c.count * c.sstride[s] : 64u;
+            c.soff[s] = rec_data(G2H(sbase[s] + first * c.sstride[s]), n);
+        }
+    if (indexed) {
+        uint32_t ib = up_idata, fmt = up_ifmt;
+        if (!up_idata) {
+            if (!g_d3d.ib) return;
+            D3DRes *r = &g_d3d_res[g_d3d.ib - 1];
+            fmt = r->fmt;
+            ib = r->data + start * (fmt == 102 ? 4u : 2u);
+        }
+        c.ifmt = fmt;
+        c.ioff = (up_idata ? 0 : base_vertex) - (int32_t)first;
+        c.idata = rec_data(G2H(ib), c.nv * (fmt == 102 ? 4u : 2u));
+    }
+    uint32_t o = arena_reserve(CMD_DRAW, sizeof c - sizeof(CmdHdr));
+    c.h.type = CMD_DRAW; c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
+    memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
+}
+
+static void exec_arena(Arena *a) {
+    for (uint32_t o = 0; o < a->len;) {
+        const CmdHdr *h = (const CmdHdr *)(a->buf + o);
+        switch (h->type) {
+        case CMD_DRAW: {
+            const CmdDraw *c = (const CmdDraw *)h;
+            uint64_t t0 = host_os_perf_counter();
+            R = (const RState *)(a->buf + c->state);
+            exec_draw(c, a->buf);
+            g_gl_draw_ticks += host_os_perf_counter() - t0;
+            break; }
+        case CMD_CLEAR: {
+            const CmdClear *c = (const CmdClear *)h;
+            uint64_t t0 = host_os_perf_counter();
+            R = (const RState *)(a->buf + c->state);
+            exec_clear(c->count, a->buf + c->rects, c->flags, c->color, c->z, c->stencil);
+            g_gl_draw_ticks += host_os_perf_counter() - t0;
+            break; }
+        case CMD_RELTEX: release_texture_now(((const CmdRelTex *)h)->i); break;
+        case CMD_PRESENT: {
+            void d3d_gl_apply_gamma(void), d3d_gl_frame_check(uint32_t);
+            uint64_t t0 = host_os_perf_counter();
+            d3d_gl_apply_gamma();
+            d3d_gl_frame_check(((const CmdPresent *)h)->frame);
+            host_gfx_present();
+            g_gl_swap_ticks += host_os_perf_counter() - t0;
+            break; }
+        default: break;
+        }
+        o += h->size;
+    }
+    a->len = 0;
+    a->state = 0;
+}
+static void render_thread(void *arg) {
+    (void)arg;
+    host_gfx_thread_attach();
+    for (;;) {
+        while (!__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) host_os_event_wait(s_go, 100);
+        exec_arena(&s_arena[s_exec]);
+        __atomic_store_n(&s_busy, 0, __ATOMIC_RELEASE);
+        host_os_event_signal(s_done);
+    }
+}
+void d3d_gl_present(uint32_t frame) {
+    if (!s_ready) return;
+    if (s_threaded < 0) {
+        char path[512];
+        int dir; int64_t sz;
+        host_os_data_path("nothread", path, sizeof path);
+        s_threaded = !getenv("PMW2_NOTHREAD") && host_os_stat(path, &dir, &sz) != 0;
+        if (s_threaded) {
+            s_go = host_os_event_create();
+            s_done = host_os_event_create();
+            host_gfx_thread_detach();
+            if (!host_os_thread_create(render_thread, NULL, 256u * 1024u)) { s_threaded = 0; host_gfx_thread_attach(); }
+        }
+        g_gl_thread_on = s_threaded;
+        host_log("  renderer: %s", s_threaded ? "own thread (second core), one frame behind the game" : "on the game thread");
+    }
+    CmdPresent c = {{CMD_PRESENT, 0}, frame};
+    uint32_t o = arena_reserve(CMD_PRESENT, sizeof c - sizeof(CmdHdr));
+    c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
+    memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
+    if (!s_threaded) { exec_arena(&s_arena[s_rec]); return; }
+    uint64_t t0 = host_os_perf_counter();
+    while (__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) host_os_event_wait(s_done, 100);
+    g_gl_wait_ticks += host_os_perf_counter() - t0;
+    s_exec = s_rec;
+    s_rec ^= 1;
+    __atomic_store_n(&s_busy, 1, __ATOMIC_RELEASE);
+    host_os_event_signal(s_go);
+}
+
 uint64_t d3d_gl_upload_bytes(void) { uint64_t b = s_upload_bytes; s_upload_bytes = 0; return b; }

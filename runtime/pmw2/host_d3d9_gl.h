@@ -14,8 +14,12 @@ void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color
 void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt);
 void d3d_gl_release_texture(int i);
+void d3d_gl_present(uint32_t frame);   /* gamma pass, checks, flip: on the render thread when there is one */
 uint64_t d3d_gl_upload_bytes(void);
 /* platform side: create the context (once), show the frame */
 int host_gfx_begin(int w, int h);
 void host_gfx_present(void);
+/* the render thread takes the GL context (Linux: OSMesa is per thread; Vita: nothing to do) */
+void host_gfx_thread_attach(void);
+void host_gfx_thread_detach(void);
 #endif

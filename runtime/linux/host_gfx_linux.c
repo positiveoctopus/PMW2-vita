@@ -98,3 +98,6 @@ void host_gfx_present(void) {
         if (s_shots++ < 3) host_log("  screenshot: %s", path);
     }
 }
+
+void host_gfx_thread_attach(void) { OSMesaMakeCurrent(s_ctx, s_buf, GL_UNSIGNED_BYTE, s_w, s_h); OSMesaPixelStore(OSMESA_Y_UP, 0); }
+void host_gfx_thread_detach(void) { OSMesaMakeCurrent(NULL, NULL, GL_UNSIGNED_BYTE, 0, 0); }

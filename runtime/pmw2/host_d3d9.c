@@ -609,9 +609,7 @@ static void dv_Present(void) {
     if (s_frame_t0) { uint64_t d = now - s_frame_t0; if (d > s_frame_max) s_frame_max = d; }
     s_frame_t0 = now;
     host_d3d9_present_hook();
-    if (s_gfx_ok) { void d3d_gl_frame_check(uint32_t), d3d_gl_apply_gamma(void);
-                    d3d_gl_apply_gamma(); d3d_gl_frame_check(g_host_frames);
-                    uint64_t ts = host_os_perf_counter(); host_gfx_present(); s_swap_ticks += host_os_perf_counter() - ts; }
+    if (s_gfx_ok) d3d_gl_present(g_host_frames);
     if (g_host_frames == 1500) { void host_input_report(void); host_input_report(); }
     g_host_frames++;
     s_report_frames++;
@@ -634,12 +632,23 @@ static void dv_Present(void) {
           memset(g_gl_vis, 0, 3 * sizeof g_gl_vis[0]);
           /* where a frame's time goes: the game's own code, the renderer (vertex work + GL calls), the flip
            * (vglSwapBuffers waits for the GPU, then the 30 FPS vblank wait) */
-          extern uint64_t g_gl_draw_ticks;
+          extern uint64_t g_gl_draw_ticks, g_gl_swap_ticks, g_gl_wait_ticks;
+          extern int g_gl_thread_on;
           double tot = (double)(now - s_last_report), ms = 1000.0 / (double)f / s_report_frames;
-          double rd = (double)g_gl_draw_ticks, sw = (double)s_swap_ticks, game = tot - rd - sw;
-          host_log("    time per frame: game %.1f ms, renderer %.1f ms, flip/GPU wait %.1f ms [%s]",
-                   game * ms, rd * ms, sw * ms,
-                   game > rd && game > sw ? "CPU-bound: game code" : rd > sw ? "CPU-bound: renderer" : "GPU-bound or vblank wait");
+          double rd = (double)g_gl_draw_ticks, sw = (double)g_gl_swap_ticks, wt = (double)g_gl_wait_ticks;
+          if (g_gl_thread_on) {
+              /* renderer on its own core: the game thread only runs the game, or waits for the renderer */
+              double game = tot - wt;
+              host_log("    time per frame: game %.1f ms (waiting for the renderer %.1f ms); renderer thread: drawing %.1f ms, "
+                       "flip/GPU wait %.1f ms [%s]", game * ms, wt * ms, rd * ms, sw * ms,
+                       game >= rd + sw ? "CPU-bound: game code" : rd > sw ? "CPU-bound: renderer (second core)" : "GPU-bound or vblank wait");
+          } else {
+              double game = tot - rd - sw;
+              host_log("    time per frame: game %.1f ms, renderer %.1f ms, flip/GPU wait %.1f ms [%s]",
+                       game * ms, rd * ms, sw * ms,
+                       game > rd && game > sw ? "CPU-bound: game code" : rd > sw ? "CPU-bound: renderer" : "GPU-bound or vblank wait");
+          }
+          g_gl_swap_ticks = 0; g_gl_wait_ticks = 0;
           extern uint64_t g_gl_t[3];
           host_log("    renderer: vertices %.1f ms, GL state + texcoords %.1f ms, submit+draw %.1f ms",
                    (double)g_gl_t[0] * ms, (double)g_gl_t[1] * ms, (double)g_gl_t[2] * ms);

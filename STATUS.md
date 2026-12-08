@@ -54,7 +54,10 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
 - Dettaglio grafico (setup del PC, "Dettaglio grafico"): il gioco lo legge da settings.cfg, [display] detail
   (0 basso, 1 medio = predefinito), solo se il file esiste. Il runtime lo crea con detail=0 se manca
   (ux0:data/pmw2/settings.cfg); un file già presente non viene toccato. Effetto nei livelli: da misurare.
-3. Renderer su un secondo core: in corso.
+3. Renderer su un secondo core: il thread del gioco registra ogni fotogramma (disegni con copia dei vertici, degli
+   indici e dello stato usato; clear; rilascio texture; flip) e un secondo thread lo esegue mentre il gioco calcola il
+   successivo (un fotogramma di ritardo). PC: immagine uguale con e senza thread, 0 errori GL. Disattivabile:
+   file ux0:data/pmw2/nothread (Vita) o PMW2_NOTHREAD=1 (PC). Sulla Vita: da verificare.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del

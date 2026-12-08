@@ -36,3 +36,6 @@ void host_gfx_present(void) {
         s_late = 0;
     }
 }
+
+void host_gfx_thread_attach(void) {}
+void host_gfx_thread_detach(void) {}
