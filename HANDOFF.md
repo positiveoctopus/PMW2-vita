@@ -68,6 +68,12 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   puts the renderer back on the game thread (one core), to tell threading bugs from others.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
+- Performance plan agreed with the owner (in this order, after test 14's journal):
+  1. D3D fixed-function lighting and vertex transform in a custom vitaGL vertex shader (GPU is ~0.2 ms/frame
+     busy; CPU lighting + conversion is most of the renderer's 40-55 ms); compare against the CPU path.
+  2. Profile game functions inside a level and rewrite the hottest natively (game code 45-60 ms/frame).
+  3. Spread vertex conversion over cores 3-4 if the renderer is still the bottleneck.
+  4. Translator/compiler tuning (flags, single precision where the game does not need double).
 - Next: per-function profiling inside a level on the Vita (sample the game thread's current function, e.g. from
   the watchdog's indirect-call ring or a timer-based sampler), then rewrite the hottest functions natively
   (x87 math emulated with doubles is slow; the game skins characters on the CPU every frame).
