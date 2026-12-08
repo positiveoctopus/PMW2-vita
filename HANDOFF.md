@@ -1,0 +1,67 @@
+# Handoff: continuing the PMW2 Vita port
+
+Read this, then `STATUS.md` (Italian: what is verified on the Vita, test by test) and `README.md`.
+The owner is not a programmer: talk to them in Italian, plainly. They test on a real PS Vita and send back
+`ux0:data/pmw2/journal.txt` (and crash dumps `*.psp2dmp` when there are any) plus photos.
+
+## Rules agreed with the owner
+- The repo never contains game code or data. `work/` and `game/` are gitignored. Built VPKs are sent to the owner
+  directly, never committed. Ask before uploading any release.
+- Commit and push after every change (branch `claude/pmw2-port`), so work survives an interrupted session.
+- Keep `STATUS.md` honest: say what was measured on the Vita and what only on the PC test build.
+- Performance targets: 30 FPS locked to vblank, 444 MHz CPU, 166 MHz GPU, 960x544, widescreen.
+
+## Setup (from scratch)
+1. Game files from the owner's own copy into `game/data/` (`PMW2.exe`, `patch.dll`, `PMW2-1..4.dat`, `music/`,
+   `netdata/`, `Bink/`) and `game/PMW2_widescreen.EXE` (Jackfuste's widescreen fix, applied with `--mod`).
+2. VitaSDK in `$HOME/vitasdk` (vdpm), with vitaGL (built with its default flags) and libvorbis/libogg.
+3. Linux test build: `gcc-multilib`, `libosmesa6-dev:i386`, `libvorbis-dev:i386`; Python 3 with `pefile`, `capstone`.
+4. Translation pipeline (about 3 minutes), then builds:
+   ```
+   python3 -I tools/pe2xrecomp/run_disasm.py game/data/PMW2.exe work/disasm
+   python3 -I tools/pmw2/flatten.py game/data/PMW2.exe game/data/patch.dll work/PMW2_flat.exe work/disasm/xrefs.json --mod game/PMW2_widescreen.EXE
+   cp tools/pmw2/seeds.txt work/seeds.txt
+   python3 -I tools/pe2xrecomp/run_disasm.py work/PMW2_flat.exe work/disasm_flat --seeds work/seeds.txt
+   python3 -I tools/pe2xrecomp/run_recomp.py work/PMW2_flat.exe work/disasm_flat --all -o work/c
+   python3 -I tools/pmw2/fix_c.py work/c/recompiled.c
+   bash runtime/linux/build_linux.sh        # also splits work/c and makes work/gen tables
+   REBUILD_GUEST=1 bash runtime/vita/build_vita.sh   # -> work/vita/pmw2.vpk (~10 min the first time)
+   ```
+   Check the exact paths and options in the scripts if a step fails (this list was written from memory of the
+   session; the scripts are the reference).
+
+## When the game stops with "ARRÊT : appel indirect vers 0xXXXXXXXX ... aucune fonction traduite"
+A function the static analysis missed. Add the address to `tools/pmw2/seeds.txt` (and `work/seeds.txt`), rerun
+the pipeline from the second `run_disasm.py`, rebuild with `REBUILD_GUEST=1`. Then commit the seeds file.
+
+## Linux test build (no Vita needed)
+`work/linux/pmw2_linux` runs the game to the menu with OSMesa (software GL). Log: `work/linux_data/log.txt`.
+Useful env: `PMW2_WIDE=1` (960x544 like the Vita), `PMW2_DUMP=1` (raw RGBA frames for numeric checks),
+`PMW2_NOTHREAD=1` (renderer on the game thread), `PMW2_STATS=1`, `PMW2_GLDBG=<bits>`.
+Verify rendering numerically (journal "screen (frame N)" lines: non-black %, average colour; menu at frame 1800
+is about 90,107,82), do not look at screenshots of the game's characters.
+
+## Architecture in one paragraph
+x86 -> C (tools/pe2xrecomp, xboxrecomp-based) -> ARM. Windows/Direct3D 9/DirectSound/DirectInput are
+reimplemented in `runtime/port` and `runtime/pmw2`. `runtime/pmw2/host_d3d9.c` records D3D state;
+`runtime/pmw2/host_d3d9_gl.c` is the renderer on vitaGL: fixed-function D3D on the CPU (lighting in
+`light_vertices`), compact vertex conversion, GL state shadowing, off-screen culling, and a render thread (the game
+records each frame with copies of vertices, indices, textures and state; a second core executes it).
+Translated game functions can be replaced by native ones: list them in `runtime/pmw2/overrides.txt`
+(`tools/pmw2/apply_overrides.py` renames the translated ones to `sub_X_guest`); see `host_pmw2_ogg.c`
+(Ogg Vorbis through native libvorbisfile + decoded PCM cache).
+Vita detail: r9/r10 are reserved global registers for translated code; native libraries clobber them, so
+callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_ogg.c).
+
+## State and next steps (December 2026)
+- Menu: 30 FPS locked on the Vita with the render thread (test 12). Levels: ~8-13 FPS before the render thread;
+  test 13 (render thread with texture copies, fixing a crash at level start) not yet reported.
+- Next: per-function profiling inside a level on the Vita (sample the game thread's current function, e.g. from
+  the watchdog's indirect-call ring or a timer-based sampler), then rewrite the hottest functions natively
+  (x87 math emulated with doubles is slow; the game skins characters on the CPU every frame).
+- Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
+  reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
+- Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,
+  `_adj_fdiv_*` CRT stubs.
+- Wanted by the owner: journal messages and comments in English or Italian instead of French (inherited from
+  the PES5Vita runtime).
