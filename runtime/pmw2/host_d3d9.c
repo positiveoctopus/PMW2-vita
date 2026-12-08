@@ -591,7 +591,8 @@ static void dv_Present(void) {
     if (s_frame_t0) { uint64_t d = now - s_frame_t0; if (d > s_frame_max) s_frame_max = d; }
     s_frame_t0 = now;
     host_d3d9_present_hook();
-    if (s_gfx_ok) { void d3d_gl_frame_check(uint32_t); d3d_gl_frame_check(g_host_frames);
+    if (s_gfx_ok) { void d3d_gl_frame_check(uint32_t), d3d_gl_apply_gamma(void);
+                    d3d_gl_apply_gamma(); d3d_gl_frame_check(g_host_frames);
                     uint64_t ts = host_os_perf_counter(); host_gfx_present(); s_swap_ticks += host_os_perf_counter() - ts; }
     if (g_host_frames == 1500) { void host_input_report(void); host_input_report(); }
     g_host_frames++;
@@ -642,10 +643,31 @@ static void dv_GetBackBuffer(void) {
 }
 static void dv_GetRasterStatus(void) { MEM32(ARG(2)) = 1; MEM32(ARG(2) + 4) = 0; DEV_OK(3); }
 static void dv_SetDialogBoxMode(void) { DEV_OK(2); }
-static void dv_SetGammaRamp(void) { STDCALL_RET(4, 0); }
+/* Gamma ramp (D3DGAMMARAMP: 3 x 256 WORDs, red, green, blue): the PC game brightens the screen with it. */
+uint16_t g_d3d_gamma[3][256];
+int g_d3d_gamma_set;
+static void dv_SetGammaRamp(void) {
+    uint32_t p = ARG(3);
+    if (p) {
+        int changed = 0;
+        for (uint32_t c = 0; c < 3; c++)
+            for (uint32_t i = 0; i < 256; i++) {
+                uint16_t v = MEM16(p + c * 512u + i * 2u);
+                if (g_d3d_gamma[c][i] != v) changed = 1;
+                g_d3d_gamma[c][i] = v;
+            }
+        if (changed) {
+            g_d3d_gamma_set = 1;
+            host_log("  SetGammaRamp: input 0/32/64/128/192/255 -> output %u/%u/%u/%u/%u/%u (green, of 65535)",
+                     g_d3d_gamma[1][0], g_d3d_gamma[1][32], g_d3d_gamma[1][64], g_d3d_gamma[1][128], g_d3d_gamma[1][192], g_d3d_gamma[1][255]);
+        }
+    }
+    STDCALL_RET(4, 0);
+}
 static void dv_GetGammaRamp(void) {
     for (uint32_t i = 0; i < 256; i++)
-        for (uint32_t c = 0; c < 3; c++) MEM16(ARG(2) + c * 512u + i * 2u) = (uint16_t)(i * 257u);
+        for (uint32_t c = 0; c < 3; c++)
+            MEM16(ARG(2) + c * 512u + i * 2u) = g_d3d_gamma_set ? g_d3d_gamma[c][i] : (uint16_t)(i * 257u);
     STDCALL_RET(3, 0);
 }
 

@@ -12,6 +12,11 @@
 #include <math.h>
 #include <stdlib.h>
 
+#ifdef __vita__
+#define CUBE_ENABLE(f) ((void)0)                         /* vitaGL: glEnable/glDisable(GL_TEXTURE_CUBE_MAP) is GL_INVALID_ENUM */
+#else
+#define CUBE_ENABLE(f) f(GL_TEXTURE_CUBE_MAP)
+#endif
 static int s_ready;
 static int s_rt_w, s_rt_h;
 static int s_skip_rt;            /* drawing into a render target other than the back buffer (not handled yet) */
@@ -49,6 +54,56 @@ static void clip_check(const float (*pos)[4], uint32_t stride_f, uint32_t n, int
     if (inside) g_gl_vis[0]++;
     else if (behind) g_gl_vis[2]++;
     else g_gl_vis[1]++;
+}
+
+/* The game's gamma ramp (SetGammaRamp: the PC version brightens its picture with it, about x2 with
+ * mid-grey already white). Applied at the end of the frame as one full-screen blend pass:
+ * colour * f = colour * (f - 1) + colour (GL_DST_COLOR, GL_ONE), f taken from the ramp's slope near the dark end
+ * where it is not clipped. The GPU is nearly idle (journal: 0.2 ms per frame), so this costs ~nothing. */
+void d3d_gl_apply_gamma(void) {
+    extern uint16_t g_d3d_gamma[3][256];
+    extern int g_d3d_gamma_set;
+    if (!s_ready || !g_d3d_gamma_set) return;
+    float f[3];
+    for (int c = 0; c < 3; c++) {
+        /* slope over the first quarter (input 0..64), relative to the identity ramp */
+        f[c] = g_d3d_gamma[c][64] / (64.0f * 257.0f);
+        if (f[c] < 0.25f) f[c] = 0.25f;
+        if (f[c] > 4.0f) f[c] = 4.0f;
+    }
+    if (fabsf(f[0] - 1) < 0.02f && fabsf(f[1] - 1) < 0.02f && fabsf(f[2] - 1) < 0.02f) return;
+    static const float quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+    glViewport(0, 0, s_rt_w, s_rt_h);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE);
+    glDisable(GL_ALPHA_TEST); glDisable(GL_FOG); glDisable(GL_LIGHTING);
+    glColorMask(1, 1, 1, 0);
+    for (int t = 1; t >= 0; t--) { glActiveTexture(GL_TEXTURE0 + t); glDisable(GL_TEXTURE_2D); CUBE_ENABLE(glDisable); }
+    for (int t = 1; t >= 0; t--) { glClientActiveTexture(GL_TEXTURE0 + t); glDisableClientState(GL_TEXTURE_COORD_ARRAY); }
+    glDisableClientState(GL_COLOR_ARRAY); glDisableClientState(GL_NORMAL_ARRAY);
+    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glVertexPointer(2, GL_FLOAT, 0, quad);
+    glEnable(GL_BLEND);
+    for (int pass = 0; pass < 2; pass++) {             /* up to x4: two doublings */
+        float g[3];
+        int any = 0;
+        for (int c = 0; c < 3; c++) {
+            if (f[c] >= 1) { g[c] = f[c] > 2 ? 1.0f : f[c] - 1.0f; f[c] = f[c] > 2 ? f[c] / 2 : 1.0f; }
+            else { g[c] = 0; }
+            if (g[c] > 0.001f) any = 1;
+        }
+        if (!any) break;
+        glBlendFunc(GL_DST_COLOR, GL_ONE);
+        glColor4f(g[0], g[1], g[2], 1);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    if (f[0] < 1 || f[1] < 1 || f[2] < 1) {            /* darkening ramp */
+        glBlendFunc(GL_ZERO, GL_SRC_COLOR);
+        glColor4f(f[0] < 1 ? f[0] : 1, f[1] < 1 ? f[1] : 1, f[2] < 1 ? f[2] : 1, 1);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    glColorMask(1, 1, 1, 1);
+    glColor4f(1, 1, 1, 1);
 }
 
 /* Once per frame, before the flip: GL errors; on a few frames, what the screen holds (read back). */
@@ -472,11 +527,6 @@ static void apply_sampler(int s, GLenum target, uint32_t levels) {
     glTexParameteri(target, GL_TEXTURE_MIN_FILTER, mf);
 }
 
-#ifdef __vita__
-#define CUBE_ENABLE(f) ((void)0)                         /* vitaGL: glEnable/glDisable(GL_TEXTURE_CUBE_MAP) is GL_INVALID_ENUM */
-#else
-#define CUBE_ENABLE(f) f(GL_TEXTURE_CUBE_MAP)
-#endif
 static int s_stage_tc[2];
 static GLuint s_white_tex;
 static int apply_stages(void) {

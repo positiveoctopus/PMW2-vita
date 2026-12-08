@@ -23,6 +23,10 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   (la GPU non è il limite: 544p resta). Colore medio menu 45,54,43 = PC (43,53,43). Modelli ancora invisibili:
   i modelli usano colore = DIFFUSE, alfa = TEXTURE senza texture; in D3D vale bianco opaco, vitaGL dava alfa 0.
   Correzione: texture bianca 2x2 sugli stadi senza texture. Il journal divide anche il tempo del renderer.
+- Prova 6: Pac-Man visibile nel menu. 9 fps, un core al 100% (PSVshell). Renderer ~72 ms: vertici ~30,
+  stato GL ~18, invio/disegno ~24; gioco ~40 ms. Immagine scura: il gioco imposta una rampa gamma (SetGammaRamp,
+  ~x2: input 128 -> bianco) che veniva ignorata. Ora applicata con un passaggio di fusione a tutto schermo
+  (PC: colore medio menu 43,53,43 -> 90,107,82).
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
