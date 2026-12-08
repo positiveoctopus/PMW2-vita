@@ -89,7 +89,9 @@ static GLuint texture_for(uint32_t idx1) {
     } else {
         glBindTexture(GL_TEXTURE_2D, t->id);
         for (uint32_t l = 0; l < r->levels; l++) { upload_level(r, GL_TEXTURE_2D, (int)l, r->mem[l]); s_upload_bytes += r->lsize[l]; }
+#ifdef GL_TEXTURE_MAX_LEVEL
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)r->levels - 1);
+#endif
     }
     t->version = r->version + 1u;
     return t->id;
@@ -268,6 +270,18 @@ static int apply_stages(void) {
     return n;
 }
 
+#ifndef GL_SPOT_CUTOFF
+#define GL_SPOT_DIRECTION 0x1204
+#define GL_SPOT_EXPONENT 0x1205
+#define GL_SPOT_CUTOFF 0x1206
+#define NO_SPOT 1
+#endif
+static void light1(GLenum l, GLenum p, float v) {
+#ifdef NO_SPOT
+    if (p == GL_SPOT_CUTOFF || p == GL_SPOT_EXPONENT) return;    /* vitaGL: no spot lights */
+#endif
+    glLightfv(l, p, &v);
+}
 static void apply_lights(void) {
     glMatrixMode(GL_MODELVIEW);
     glLoadMatrixf(g_d3d.xf[2]);                              /* lights are given in world space */
@@ -283,21 +297,23 @@ static void apply_lights(void) {
         if (type == 3) {                                      /* directional */
             float d[4] = {-l[16], -l[17], -l[18], 0.0f};
             glLightfv(L, GL_POSITION, d);
-            glLightf(L, GL_CONSTANT_ATTENUATION, 1.0f);
-            glLightf(L, GL_LINEAR_ATTENUATION, 0.0f);
-            glLightf(L, GL_QUADRATIC_ATTENUATION, 0.0f);
-            glLightf(L, GL_SPOT_CUTOFF, 180.0f);
+            light1(L, GL_CONSTANT_ATTENUATION, 1.0f);
+            light1(L, GL_LINEAR_ATTENUATION, 0.0f);
+            light1(L, GL_QUADRATIC_ATTENUATION, 0.0f);
+            light1(L, GL_SPOT_CUTOFF, 180.0f);
         } else {
             float p[4] = {l[13], l[14], l[15], 1.0f};
             glLightfv(L, GL_POSITION, p);
-            glLightf(L, GL_CONSTANT_ATTENUATION, l[21]);
-            glLightf(L, GL_LINEAR_ATTENUATION, l[22]);
-            glLightf(L, GL_QUADRATIC_ATTENUATION, l[23]);
+            light1(L, GL_CONSTANT_ATTENUATION, l[21]);
+            light1(L, GL_LINEAR_ATTENUATION, l[22]);
+            light1(L, GL_QUADRATIC_ATTENUATION, l[23]);
             if (type == 2) {
+                #ifndef NO_SPOT
                 glLightfv(L, GL_SPOT_DIRECTION, l + 16);
-                glLightf(L, GL_SPOT_CUTOFF, l[25] * 0.5f * 57.29578f);
-                glLightf(L, GL_SPOT_EXPONENT, l[20]);
-            } else glLightf(L, GL_SPOT_CUTOFF, 180.0f);
+#endif
+                light1(L, GL_SPOT_CUTOFF, l[25] * 0.5f * 57.29578f);
+                light1(L, GL_SPOT_EXPONENT, l[20]);
+            } else light1(L, GL_SPOT_CUTOFF, 180.0f);
         }
     }
 }

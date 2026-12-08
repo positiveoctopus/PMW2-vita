@@ -331,11 +331,49 @@ static void dv_GetDeviceState(void) {
     }
     STDCALL_RET(3, DI_OK);
 }
+/* Buffered reads (PMW2 reads every device this way): events = differences from the last state read.
+ * DIDEVICEOBJECTDATA (DirectInput 8, 20 bytes): dwOfs, dwData, dwTimeStamp, dwSequence, uAppData. */
+void pmw2_virtual_input(uint8_t keys[256], int32_t *dx, int32_t *dy, uint8_t buttons[4]);
+static uint8_t s_prev_keys[256], s_prev_mb[4], s_k_now[256], s_mb_now[4];
+static int32_t s_pend_dx, s_pend_dy;
+static uint32_t s_seq, s_sample_frame = 0xFFFFFFFFu;
+static void sample_input(void) {                   /* one sample per frame, shared by keyboard and mouse */
+    uint32_t frame = host_frame_count();
+    if (frame == s_sample_frame) return;
+    s_sample_frame = frame;
+    int32_t dx = 0, dy = 0;
+    memset(s_k_now, 0, sizeof s_k_now); memset(s_mb_now, 0, sizeof s_mb_now);
+    if (game_has_focus()) pmw2_virtual_input(s_k_now, &dx, &dy, s_mb_now);
+    if (s_nscript < 0) load_script();
+    for (int i = 0; i < s_nscript; i++)
+        if (frame >= s_script[i].frame && frame < s_script[i].frame + s_script[i].len) {
+            s_k_now[s_script[i].dik & 255] = 1;
+            if (frame == s_script[i].frame) host_log("  scripted key 0x%02X down (frame %u)", s_script[i].dik, frame);
+        }
+    s_pend_dx += dx; s_pend_dy += dy;
+}
 static void dv_GetDeviceData(void) {
     InterlockedIncrement(&s_n_data);
-    s_data_obj_size = ARG(1);
+    uint32_t self = ARG(0), cb = ARG(1), out = ARG(2), pn = ARG(3);
+    s_data_obj_size = cb;
     s_data_flags = ARG(4);
-    if (ARG(3)) MEM32(ARG(3)) = 0;   /* aucun événement en attente */
+    uint32_t max = pn ? MEM32(pn) : 0, n = 0;
+    if (!out || !pn || KIND(self) == DEV_PAD) { if (pn) MEM32(pn) = 0; STDCALL_RET(5, DI_OK); return; }
+    sample_input();
+    uint32_t t = host_os_ticks_ms();
+#define EMIT(ofs, data) do { uint32_t e = out + n * cb; MEM32(e) = (ofs); MEM32(e + 4) = (uint32_t)(data); \
+        MEM32(e + 8) = t; MEM32(e + 12) = ++s_seq; if (cb >= 20) MEM32(e + 16) = 0; n++; } while (0)
+    if (KIND(self) == DEV_KEYBOARD) {
+        for (int k = 1; k < 256 && n < max; k++)
+            if (s_k_now[k] != s_prev_keys[k]) { EMIT((uint32_t)k, s_k_now[k] ? 0x80u : 0u); s_prev_keys[k] = s_k_now[k]; }
+    } else if (KIND(self) == DEV_MOUSE) {
+        if (s_pend_dx && n < max) { EMIT(0u, s_pend_dx); s_pend_dx = 0; }
+        if (s_pend_dy && n < max) { EMIT(4u, s_pend_dy); s_pend_dy = 0; }
+        for (int b = 0; b < 4 && n < max; b++)
+            if (s_mb_now[b] != s_prev_mb[b]) { EMIT(12u + (uint32_t)b, s_mb_now[b] ? 0x80u : 0u); s_prev_mb[b] = s_mb_now[b]; }
+    }
+#undef EMIT
+    MEM32(pn) = n;
     STDCALL_RET(5, DI_OK);
 }
 static void dv_SetDataFormat(void) { TRACE("  dinput Device::SetDataFormat"); STDCALL_RET(2, DI_OK); }
@@ -413,7 +451,7 @@ static void di_EnumDevices(void) {
     if (type == 0 || type == 2) { kinds[n] = DEV_MOUSE; pads[n++] = 0; }
     if (type == 0 || type == 4)
         for (int i = 0; i < HOST_PAD_MAX; i++)
-            if (host_pad_connected(i)) { kinds[n] = DEV_PAD; pads[n++] = i; }
+            if (0 && host_pad_connected(i)) { kinds[n] = DEV_PAD; pads[n++] = i; }   /* PMW2: pad -> keyboard + mouse */
     static uint32_t last_type = 0xFFFFFFFFu;
     static int last_n = -1;
     if (type != last_type || n != last_n) host_log("  DirectInput EnumDevices(classe %u) : %d périphérique(s)", type, n);

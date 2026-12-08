@@ -9,6 +9,11 @@
 
 #include <strings.h>
 #include <ctype.h>
+static const char *port_strcasestr(const char *h, const char *n) {   /* not in newlib */
+    size_t ln = strlen(n);
+    for (; *h; h++) if (strncasecmp(h, n, ln) == 0) return h;
+    return NULL;
+}
 
 char g_host_exe_path[260] = PORT_GAME_DIR "\\PMW2.exe";
 char g_host_game_dir[260] = PORT_GAME_DIR;
@@ -1250,7 +1255,7 @@ static void w_WritePrivateProfileStringA(void) {
         /* append to the section if present, else a new section at the end */
         char hdr[300];
         snprintf(hdr, sizeof hdr, "[%s]", app);
-        const char *sec = strcasestr(buf, hdr);
+        const char *sec = port_strcasestr(buf, hdr);
         if (sec) {
             const char *after = sec + strcspn(sec, "\r\n");
             if (*after == '\r') after++;

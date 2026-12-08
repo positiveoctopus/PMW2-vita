@@ -591,6 +591,7 @@ static void dv_Present(void) {
     s_frame_t0 = now;
     host_d3d9_present_hook();
     if (s_gfx_ok) host_gfx_present();
+    if (g_host_frames == 1500) { void host_input_report(void); host_input_report(); }
     g_host_frames++;
     s_report_frames++;
     s_draws_acc += g_d3d_frame.draws;

@@ -13,7 +13,7 @@
 #include <psp2/kernel/threadmgr.h>
 
 void host_audio_mix(int16_t *out, int frames, int out_rate);
-void host_dmsynth_report(void);
+static void host_dmsynth_report(void) {}   /* PES5 only (DirectMusic synth) */
 void host_dsound_report(void);
 
 #define RATE  44100
