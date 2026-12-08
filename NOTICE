@@ -1,3 +1,7 @@
-tools/pe2xrecomp/ comes from PES5Vita (https://github.com/Saamz09/PES5Vita), MIT License, Copyright (c) 2026 Saamz09.
+tools/pe2xrecomp/ and runtime/ (common, port, vita, ref_pes5) come from PES5Vita (https://github.com/Saamz09/PES5Vita),
+MIT License, Copyright (c) 2026 Saamz09. Files changed for PMW2 are marked "PMW2" where they differ.
 tools/research/xboxrecomp/ is xboxrecomp v0.17.0 (https://github.com/sp00nznet/xboxrecomp), MIT License, Copyright (c) 2026 sp00nz.
-No game code or data is in this repository: everything under work/ is generated from the user's own PMW2.exe.
+The Direct3D 9 design follows usm_vita (https://github.com/boomannotjeff/usm_vita), which has no license: no code of it
+is copied here.
+No game code or data is in this repository: everything under work/ is generated from the user's own PMW2.exe and
+patch.dll; the widescreen patch is read from the user's own copy of Jackfuste's widescreen fix at build time.

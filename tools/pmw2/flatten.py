@@ -10,7 +10,10 @@ recompiler only sees the file, so this script does the same patching ahead of ti
   otherwise lays out as data) is removed instead by pointing its single caller straight at the destination;
 - the patch.dll imports are written to <out>.imports.json for pe_adapter.
 
-usage: flatten.py PMW2.exe patch.dll out.exe
+An optional modded exe with the same layout (Jackfuste's widescreen fix, from the user's own files) is applied
+as a byte diff of its code: --mod PMW2_widescreen.EXE.
+
+usage: flatten.py PMW2.exe patch.dll out.exe xrefs.json [--mod modded.exe]
 """
 import json
 import struct
@@ -75,6 +78,27 @@ def main(exe_path, dll_path, out_path):
     for r in xrefs:
         if r["type"] in ("call", "jump", "cond_jump"):
             callers.setdefault(int(r["to"], 16), []).append(int(r["from"], 16))
+    hook_bytes = {a + k for a, _ in hooks for k in range(5)}
+    if "--mod" in sys.argv:
+        mod = pefile.PE(sys.argv[sys.argv.index("--mod") + 1])
+        assert mod.sections[0].Name.rstrip(b"\0") == b".sforce", "the mod must be a patch of this PMW2.exe"
+        mimg = mod.get_memory_mapped_image()
+        runs, k = [], TEXT_LO - base
+        while k < TEXT_HI - base:
+            if mimg[k] != img[k]:
+                j = k
+                while j < TEXT_HI - base and mimg[j] != img[j]:
+                    j += 1
+                runs.append((k, j))
+                k = j
+            k += 1
+        for a, b in runs:
+            clash = hook_bytes & set(range(base + a, base + b))
+            assert not clash, f"mod bytes at {base + a:#x} overlap patch.dll hooks"
+            off = a - sforce[1]
+            sforce[3][off:off + (b - a)] = mimg[a:b]
+        report["mod_runs"] = [[hex(base + a), b - a] for a, b in runs]
+        print(f"mod: {len(runs)} byte runs, {sum(b - a for a, b in runs)} bytes applied")
     for at, to in hooks:
         to = reloc(to)
         if TEXT_LO <= at < TEXT_HI:

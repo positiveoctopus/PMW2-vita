@@ -1,0 +1,38 @@
+#!/bin/sh
+# Linux test build (32-bit, like the Vita): work/linux/pmw2_linux
+#   needs: gcc-multilib; the translated code in work/c/recompiled.c (see README)
+# OPT=-O1 by default (faster to build); REBUILD_GUEST=1 recompiles the game code.
+set -e
+cd "$(dirname "$0")/../.."
+OPT=${OPT:--O1}
+CC="gcc -m32 -msse2 -mfpmath=sse"
+X=tools/research/xboxrecomp/templates/runtime
+INC="-I runtime/common -I runtime/port -I runtime/pmw2 -I $X"
+OBJ=work/linux/obj
+mkdir -p $OBJ work/gen
+if [ ! -d work/c/split ] || [ work/c/recompiled.c -nt work/c/split/index.json ]; then
+  rm -rf work/c/split
+  python3 -I tools/pe2xrecomp/split_c.py work/c/recompiled.c work/c/split
+  python3 -I tools/pe2xrecomp/gen_tables.py work/c/split work/gen
+  REBUILD_GUEST=1
+fi
+python3 -I tools/pmw2/gen_patch_imports.py work/PMW2_flat.exe.imports.json work/gen/patch_imports.c
+GUESTFLAGS="$OPT -fwrapv -fno-strict-aliasing -w -include work/gen/missing_decls.h"
+if [ "${REBUILD_GUEST:-0}" = "1" ] || [ ! -f $OBJ/dispatch_table.o ]; then
+  echo "game code (parallel)..."
+  ls work/c/split/part_*.c | xargs -P "$(nproc)" -I{} sh -c \
+    "$CC $GUESTFLAGS $INC -c {} -o $OBJ/\$(basename {} .c).o || echo FAIL {}"
+  $CC $GUESTFLAGS $INC -c work/gen/dispatch_table.c -o $OBJ/dispatch_table.o
+  $CC $GUESTFLAGS $INC -c work/gen/missing_stubs.c -o $OBJ/missing_stubs.o
+fi
+RT="runtime/common/host_runtime.c runtime/common/host_heap.c runtime/common/host_dsound.c
+    runtime/port/host_port_main.c runtime/port/host_port_imports.c runtime/port/host_port_kernel32.c
+    runtime/port/host_port_files.c runtime/port/host_port_user32.c runtime/port/host_port_system.c
+    runtime/port/host_port_dinput8.c runtime/port/host_port_net.c
+    runtime/pmw2/host_pmw2.c runtime/pmw2/host_d3d9.c
+    runtime/linux/host_os_linux.c runtime/linux/host_linux_main.c runtime/linux/host_audio_linux.c work/gen/patch_imports.c"
+for f in $RT; do
+  $CC -O1 -g -Wall -Wno-unused-function -Wno-format -Wno-unused-variable $INC -c $f -o $OBJ/rt_$(basename $f .c).o
+done
+$CC -o work/linux/pmw2_linux $OBJ/rt_*.o $OBJ/part_*.o $OBJ/dispatch_table.o $OBJ/missing_stubs.o -lpthread -lm
+echo "built work/linux/pmw2_linux"

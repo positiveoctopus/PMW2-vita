@@ -7,6 +7,10 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
 - (niente: la console non è collegata)
 
 ## Verificato solo nel cloud
+- Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
+  runtime C, l'init di patch.dll (pool di 25 MB) e WinMain fino a Direct3DCreate9. 210/210 import dell'exe e 49/49 di
+  patch.dll hanno un'implementazione (molte provvisorie: Bink disattivato, finestre di dialogo annullate).
+- Widescreen: le 14 modifiche del fix di Jackfuste applicate in build dalla copia dell'utente (--mod).
 - PMW2.exe (SHA-256 7a1bfd48…78ee) + patch.dll (616e5455…3b81): immagine unificata (tools/pmw2/flatten.py),
   67 hook di patch.dll applicati in anticipo (53 scritti in .text, 14 chiamanti reindirizzati), patch.dll a 0x1100000.
 - Ricerca funzioni: 10.116 funzioni (10.023 exe + 93 patch.dll).
