@@ -19,6 +19,10 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   Correzioni: illuminazione D3D calcolata sulla CPU (stessa immagine su PC: colore medio menu 43,53,43 contro
   44,54,43); su Vita DXT decodificate in RGBA + glGenerateMipmap; niente glEnable(GL_TEXTURE_CUBE_MAP) su vitaGL;
   il journal divide il tempo per fotogramma in gioco / renderer / attesa GPU.
+- Prova 5: texture corrette (mipmap ok). Menu ~9 fps: gioco ~40 ms, renderer ~70 ms, GPU 0,2 ms per fotogramma
+  (la GPU non è il limite: 544p resta). Colore medio menu 45,54,43 = PC (43,53,43). Modelli ancora invisibili:
+  i modelli usano colore = DIFFUSE, alfa = TEXTURE senza texture; in D3D vale bianco opaco, vitaGL dava alfa 0.
+  Correzione: texture bianca 2x2 sugli stadi senza texture. Il journal divide anche il tempo del renderer.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del

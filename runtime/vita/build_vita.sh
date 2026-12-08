@@ -33,7 +33,7 @@ for c in work/c/split/part_*.c; do
 done
 wait
 echo "runtime..."
-rm -f $OBJ/rt_*.o
+rm -f $OBJ/rt_*.o $OBJ/pad_size
 RT="runtime/common/host_runtime.c runtime/common/host_heap.c runtime/common/host_dsound.c
     runtime/port/host_port_main.c runtime/port/host_port_imports.c runtime/port/host_port_kernel32.c
     runtime/port/host_port_files.c runtime/port/host_port_user32.c runtime/port/host_port_system.c
@@ -46,12 +46,25 @@ for f in $RT; do
   $CC $CFLAGS $INC $RTFLAGS -c $f -o $OBJ/rt_$(basename $f .c).o
 done
 echo "link..."
-$CC -Wl,-q -o $OUT/pmw2.elf $OBJ/rt_*.o $OBJ/part_*.o $OBJ/dispatch_table.o $OBJ/missing_stubs.o \
-    -lvorbisfile -lvorbis -logg -lvitaGL -lvitashark -lSceShaccCgExt -lmathneon -lSceShaccCg_stub -ltaihen_stub -lSceKernelDmacMgr_stub \
+LIBS="-lvorbisfile -lvorbis -logg -lvitaGL -lvitashark -lSceShaccCgExt -lmathneon -lSceShaccCg_stub -ltaihen_stub -lSceKernelDmacMgr_stub \
     -lSceGxm_stub -lSceDisplay_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceAppUtil_stub -lSceCtrl_stub \
     -lSceLibKernel_stub -lSceSysmem_stub -lSceKernelThreadMgr_stub -lSceProcessmgr_stub \
     -lSceIofilemgr_stub -lSceRtc_stub -lScePower_stub -lSceAudio_stub -lSceTouch_stub -lstdc++ \
-    -Wl,--whole-archive -lpthread -Wl,--no-whole-archive -lm -lc
+    -Wl,--whole-archive -lpthread -Wl,--no-whole-archive -lm -lc"
+$CC -Wl,-q -o $OUT/pmw2.elf $OBJ/rt_*.o $OBJ/part_*.o $OBJ/dispatch_table.o $OBJ/missing_stubs.o $LIBS
+# vita-elf-create needs ~3.6 KB free after the code segment, before the data segment's page: when the code ends
+# too close to a 4 KB boundary, pad .rodata so the code segment ends on a boundary, then link again.
+for pass in 1 2; do
+  end=$(arm-vita-eabi-readelf -lW $OUT/pmw2.elf | awk '$1=="LOAD" && $7=="R" && $8=="E" {print $2, $5}' | head -1 | \
+        while read va sz; do echo $(( (va + sz) % 4096 )); done)
+  if [ $(( 4096 - end )) -ge 3840 ] || [ "$end" = "0" ]; then break; fi
+  pad=$(( 4096 - end + $(cat $OBJ/pad_size 2>/dev/null || echo 0) ))
+  echo "code segment ends $((4096 - end)) bytes before the data page: padding .rodata by $pad bytes"
+  echo $pad > $OBJ/pad_size
+  echo "__attribute__((used)) const unsigned char pmw2_segment_pad[$pad] = {1};" > $OBJ/pad.c
+  $CC -c $OBJ/pad.c -o $OBJ/rt_zpad.o
+  $CC -Wl,-q -o $OUT/pmw2.elf $OBJ/rt_*.o $OBJ/part_*.o $OBJ/dispatch_table.o $OBJ/missing_stubs.o $LIBS
+done
 arm-vita-eabi-size $OUT/pmw2.elf
 echo ".vpk..."
 vita-elf-create $OUT/pmw2.elf $OUT/pmw2.velf > /dev/null

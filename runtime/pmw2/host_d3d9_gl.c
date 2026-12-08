@@ -478,6 +478,7 @@ static void apply_sampler(int s, GLenum target, uint32_t levels) {
 #define CUBE_ENABLE(f) f(GL_TEXTURE_CUBE_MAP)
 #endif
 static int s_stage_tc[2];
+static GLuint s_white_tex;
 static int apply_stages(void) {
     float tf[4];
     color4(g_d3d.rs[60], tf);
@@ -487,6 +488,10 @@ static int apply_stages(void) {
         if (g_d3d.tss[s][1] <= 1 || (s > 0 && n < s)) { glDisable(GL_TEXTURE_2D); CUBE_ENABLE(glDisable); continue; }
         GLuint id = texture_for(g_d3d.tex[s]);
         int cube = id && g_d3d_res[g_d3d.tex[s] - 1].kind == RES_CUBE;
+        /* No texture on the stage: in D3D, D3DTA_TEXTURE then reads opaque white. PMW2's lit models use
+         * colour = DIFFUSE, alpha = TEXTURE with no texture; vitaGL read alpha 0 there and the models vanished. */
+        int white = !id;
+        if (white) id = s_white_tex;
 #ifdef __vita__
         glEnable(GL_TEXTURE_2D);                         /* vitaGL: one enable per unit, the binding picks 2D/cube */
 #else
@@ -494,7 +499,7 @@ static int apply_stages(void) {
         glDisable(cube ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP);
 #endif
         glBindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, id);
-        if (id) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&g_d3d_res[g_d3d.tex[s] - 1]));
+        if (id && !white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&g_d3d_res[g_d3d.tex[s] - 1]));
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
         glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, tf);
         setup_combine(s, 0);
@@ -631,6 +636,12 @@ void d3d_gl_init(int w, int h) {
     s_ready = 1;
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    static const uint32_t white[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    glGenTextures(1, &s_white_tex);
+    glBindTexture(GL_TEXTURE_2D, s_white_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
@@ -682,7 +693,10 @@ static GLenum prim_mode(uint32_t type, uint32_t count, uint32_t *nverts) {
 /* vbase: guest address of vertex 0 of stream 0 (and stride), for UP draws; otherwise the stream bindings */
 static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                       uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt);
-uint64_t g_gl_draw_ticks;   /* time spent in the renderer (host_os_perf_counter ticks), read by Present's report */
+uint64_t g_gl_draw_ticks;
+uint64_t g_gl_t[3];         /* inside the renderer: vertices (read + light), GL state, vertex submit + draw */
+static uint64_t s_tmark;
+#define TMARK(i) do { uint64_t n_ = host_os_perf_counter(); g_gl_t[i] += n_ - s_tmark; s_tmark = n_; } while (0)   /* time spent in the renderer (host_os_perf_counter ticks), read by Present's report */
 void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     uint64_t t0 = host_os_perf_counter();
@@ -692,6 +706,7 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
 static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                       uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
+    s_tmark = host_os_perf_counter();
     if (s_skip_rt) { g_gl_dbg[1]++; return; }
     Layout L;
     if (g_d3d.decl) layout_decl(g_d3d.decl, &L);
@@ -729,10 +744,12 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
     int lit = !L.rhw && g_d3d.rs[137] && L.a[A_NORMAL].present;
     clip_check((const float (*)[4])s_vtx[0].pos, sizeof(GV), count, L.rhw);
     g_gl_dbg[5] += lit;
+    int lit_draw = lit;
     if (lit) {                                      /* D3D lighting on the CPU, drawn unlit (light_vertices) */
         light_vertices(s_vtx, count, L.a[A_COLOR0].present, L.a[A_COLOR1].present);
         lit = 0;
     }
+    TMARK(0);
     g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[6] += g_d3d.decl != 0; g_gl_dbg[7] += indexed;
     apply_viewport();
     apply_state(lit, L.a[A_COLOR0].present);
@@ -746,6 +763,20 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
         }
     }
     apply_transforms(L.rhw);
+    {   /* PMW2_STATS=1: which texture-stage / blend setups the game draws with (journal, every 600 draws x 50) */
+        static int on = -1; if (on < 0) { const char *e = getenv("PMW2_STATS"); on = e && *e == '1'; }
+        if (on) {
+            static uint32_t key[64], cnt[64], nkeys, total;
+            uint32_t *t0 = g_d3d.tss[0], *t1 = g_d3d.tss[1], *rs = g_d3d.rs;
+            uint32_t k = t0[1] | t0[2] << 5 | t0[3] << 10 | t0[4] << 15 | t1[1] << 20 | (rs[27] ? 1u : 0u) << 25 | (lit_draw ? 1u : 0u) << 26 | (uint32_t)(rs[28] != 0) << 27;
+            uint32_t i; for (i = 0; i < nkeys && key[i] != k; i++) {}
+            if (i == nkeys && nkeys < 64) { key[nkeys] = k; cnt[nkeys++] = 0; }
+            if (i < 64) cnt[i]++;
+            if (++total % 30000 == 0) for (i = 0; i < nkeys; i++)
+                host_log("  stats: colorop0 %u arg %u,%u alphaop0 %u colorop1 %u blend %u lit %u fog %u: %u draws",
+                         key[i] & 31, key[i] >> 5 & 31, key[i] >> 10 & 31, key[i] >> 15 & 31, key[i] >> 20 & 31, key[i] >> 25 & 1, key[i] >> 26 & 1, key[i] >> 27 & 1, cnt[i]);
+        }
+    }
     if (!lit) glColor4f(1, 1, 1, 1);
     { static int dbg = -1; if (dbg < 0) { const char *e = getenv("PMW2_GLDBG"); dbg = e ? atoi(e) : 0; }
       if (dbg & 1) glDisable(GL_CULL_FACE);
@@ -755,6 +786,7 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
       if (dbg & 16) { glDisable(GL_LIGHTING); glDisable(GL_FOG); }
       if (dbg & 32) { glDisableClientState(GL_COLOR_ARRAY); glColor4f(1, 1, 1, 1); } }
 
+    TMARK(1);
     glEnableClientState(GL_VERTEX_ARRAY);
     glVertexPointer(4, GL_FLOAT, sizeof(GV), s_vtx[0].pos);
     if (lit) { glEnableClientState(GL_NORMAL_ARRAY); glNormalPointer(GL_FLOAT, sizeof(GV), s_vtx[0].nrm); }
@@ -786,6 +818,7 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
     } else {
         glDrawArrays(mode, 0, (GLsizei)nv);
     }
+    TMARK(2);
 }
 
 uint64_t d3d_gl_upload_bytes(void) { uint64_t b = s_upload_bytes; s_upload_bytes = 0; return b; }

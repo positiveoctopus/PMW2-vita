@@ -621,6 +621,10 @@ static void dv_Present(void) {
           host_log("    time per frame: game %.1f ms, renderer %.1f ms, flip/GPU wait %.1f ms [%s]",
                    game * ms, rd * ms, sw * ms,
                    game > rd && game > sw ? "CPU-bound: game code" : rd > sw ? "CPU-bound: renderer" : "GPU-bound or vblank wait");
+          extern uint64_t g_gl_t[3];
+          host_log("    renderer: vertices %.1f ms, GL state + texcoords %.1f ms, submit+draw %.1f ms",
+                   (double)g_gl_t[0] * ms, (double)g_gl_t[1] * ms, (double)g_gl_t[2] * ms);
+          memset(g_gl_t, 0, sizeof g_gl_t);
           g_gl_draw_ticks = 0; s_swap_ticks = 0; }
         s_last_report = now;
         s_report_frames = 0;
