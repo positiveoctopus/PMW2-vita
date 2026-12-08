@@ -233,11 +233,12 @@ static void d3_CreateDevice(void) {
     s_behavior = ARG(4);
     if (!s_pp[0]) s_pp[0] = SCREEN_W;
     if (!s_pp[1]) s_pp[1] = SCREEN_H;
-#ifdef __vita__
-    /* the Vita draws straight to its 960x544 screen: the game gets that back buffer (16:9, widescreen fix) */
-    s_pp[0] = SCREEN_W; s_pp[1] = SCREEN_H;
-    MEM32(pp) = SCREEN_W; MEM32(pp + 4) = SCREEN_H;
+    /* the Vita draws straight to its 960x544 screen: the game gets that back buffer (16:9, widescreen fix).
+     * PMW2_WIDE=1 does the same on the PC build, to check the Vita's picture. */
+#ifndef __vita__
+    if (getenv("PMW2_WIDE"))
 #endif
+    { s_pp[0] = SCREEN_W; s_pp[1] = SCREEN_H; MEM32(pp) = SCREEN_W; MEM32(pp + 4) = SCREEN_H; }
     host_log("  CreateDevice: %ux%u %s, back buffers %u, %s, depth %s %s, interval 0x%X, behavior 0x%X",
              s_pp[0], s_pp[1], fmt_name(s_pp[2]), s_pp[3], s_pp[8] ? "windowed" : "full screen",
              s_pp[9] ? "auto" : "none", fmt_name(s_pp[10]), s_pp[13], s_behavior);
@@ -456,7 +457,24 @@ static void bf_Lock(void) {
     g_d3d_frame.locks++;
     STDCALL_RET(5, S_OK_);
 }
-static void bf_Unlock(void) { D3DRes *r = res_of(ARG(0)); if (r) { r->locked = 0; r->version++; } STDCALL_RET(1, S_OK_); }
+static void bf_Unlock(void) {
+    D3DRes *r = res_of(ARG(0));
+    if (r) {
+        r->locked = 0; r->version++;
+        static int dbg = -1; if (dbg < 0) dbg = getenv("PMW2_VBHASH") != NULL;
+        if (dbg && r->kind == RES_VB) {
+            static uint64_t h_last[D3D_MAX_RES]; static uint32_t same, diff, bsame, bdiff;
+            const uint8_t *p = G2H(r->data); uint64_t h = 1469598103934665603ull;
+            for (uint32_t i = 0; i < r->size; i++) { h ^= p[i]; h *= 1099511628211ull; }
+            int k = (int)(r - g_d3d_res);
+            if (h == h_last[k]) { same++; bsame += r->size; } else { diff++; bdiff += r->size; }
+            h_last[k] = h;
+            if ((same + diff) % 20000 == 0)
+                host_log("  vbhash: %u unlocks unchanged (%u KB), %u changed (%u KB)", same, bsame >> 10, diff, bdiff >> 10);
+        }
+    }
+    STDCALL_RET(1, S_OK_);
+}
 static void vb_GetDesc(void) {
     D3DRes *r = res_of(ARG(0));
     uint32_t d = ARG(1);
@@ -606,9 +624,9 @@ static void dv_Present(void) {
                  g_host_frames, s_report_frames / secs, (double)s_frame_max * 1000.0 / (double)f,
                  (double)s_draws_acc / s_report_frames, (double)s_tex_bytes / 1048576.0, (double)s_buf_bytes / 1048576.0,
                  s_gfx_ok ? "drawn with OpenGL" : "no renderer: game CPU cost only");
-        { extern uint32_t g_gl_dbg[8];
-          host_log("    draws: %u drawn, skipped %u (render target) %u (no position) %u (unbound stream); %u screen-space, %u lit, %u declarations, %u indexed",
-                   g_gl_dbg[0], g_gl_dbg[1], g_gl_dbg[2], g_gl_dbg[3], g_gl_dbg[4], g_gl_dbg[5], g_gl_dbg[6], g_gl_dbg[7]);
+        { extern uint32_t g_gl_dbg[9];
+          host_log("    draws: %u drawn, skipped %u (render target) %u (no position) %u (unbound stream); %u screen-space, %u lit, %u declarations, %u indexed; %u off screen (not drawn)",
+                   g_gl_dbg[0], g_gl_dbg[1], g_gl_dbg[2], g_gl_dbg[3], g_gl_dbg[4], g_gl_dbg[5], g_gl_dbg[6], g_gl_dbg[7], g_gl_dbg[8]);
           memset(g_gl_dbg, 0, sizeof g_gl_dbg);
           extern uint32_t g_gl_vis[4];
           host_log("    where they land: %u in view, %u outside the view, %u behind the camera; GL errors %u",

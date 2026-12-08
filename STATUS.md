@@ -44,7 +44,14 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    nel limite di 4 MB e venivano decodificate intere all'apertura, senza controllo dell'allocazione. Corretto: limite
    256 KB (solo effetti; musiche in streaming come prima), controllo dell'allocazione, e copia in RAM (fino a 32 MB)
    dei suoni già decodificati: le riaperture non leggono più la memory card.
-3. Renderer su un secondo core: non ancora fatto, in attesa delle misure sulla Vita dei passi 1-2.
+- Prova 9 (Vita, livelli): ~8 fps. Stato GL 18 -> ~2 ms, invio 24 -> ~8 ms; vertici ancora 40-55 ms (i buffer
+  vengono davvero riscritti a ogni fotogramma: animazione sulla CPU, misurato su PC con un hash al rilascio), gioco
+  ~60 ms. Oltre metà dei disegni è fuori dall'inquadratura: ora scartati prima della conversione (scatola dei vertici
+  proiettata). Illuminazione: posizione in vista calcolata solo se serve. Crash: chiamata indiretta a 0x00502AA0 non
+  tradotta -> aggiunta come seme (work/seeds.txt: 0x1101970, 0x004A5308, 0x00502AA0), 10.141 funzioni.
+- Striscia nera in alto ai lati (16:9): riprodotta su PC a 960x544 (PMW2_WIDE=1); il cielo non copre gli angoli col
+  fix widescreen. Fantasma mancante nel menu: da capire.
+3. Renderer su un secondo core: in corso.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del

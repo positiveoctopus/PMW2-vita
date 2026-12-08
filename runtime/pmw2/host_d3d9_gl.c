@@ -10,6 +10,7 @@
 #include "host_os.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stddef.h>
 #include <stdlib.h>
 
@@ -22,7 +23,7 @@ static int s_ready;
 static int s_rt_w, s_rt_h;
 static int s_skip_rt;            /* drawing into a render target other than the back buffer (not handled yet) */
 static uint32_t s_unsupported_logged[8];
-uint32_t g_gl_dbg[8];   /* drawn, skipped: render target, no position, unbound stream, rhw, lit, decl, indexed */
+uint32_t g_gl_dbg[9];   /* drawn, skipped: render target, no position, unbound stream, rhw, lit, decl, indexed; culled */
 uint32_t g_gl_vis[4];   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
 static uint32_t s_gl_err_first;
 
@@ -149,6 +150,13 @@ void d3d_gl_frame_check(uint32_t frame) {
         const uint8_t *q = px + 4 * i;
         sum[0] += q[0]; sum[1] += q[1]; sum[2] += q[2];
         if (q[0] + q[1] + q[2] > 24) lit++;
+    }
+    if (getenv("PMW2_DUMP")) {                     /* raw RGBA, bottom row first, for numeric checks */
+        char name[64], path[512];
+        snprintf(name, sizeof name, "frame_%u_%dx%d.rgba", frame, s_rt_w, s_rt_h);
+        host_os_data_path(name, path, sizeof path);
+        FILE *f = fopen(path, "wb");
+        if (f) { fwrite(px, 4, (size_t)n, f); fclose(f); }
     }
     host_log("    screen (frame %u): %.1f%% of pixels not black, average colour %u,%u,%u; GL errors so far %u (first 0x%X)",
              frame, 100.0 * (double)lit / (double)n, (unsigned)(sum[0] / n), (unsigned)(sum[1] / n), (unsigned)(sum[2] / n),
@@ -423,6 +431,8 @@ static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_
     float gamb[4]; rgba_f(argb_to_rgba(rs[139]), gamb);
     int cv = rs[141] != 0, spec_on = rs[29] != 0;
     uint32_t src_d = rs[145], src_s = rs[146], src_a = rs[147], src_e = rs[148];
+    int need_p = spec_on;                            /* view-space position: point/spot lights and specular only */
+    for (int j = 0; j < nl; j++) if (L[j].type != 3) need_p = 1;
     for (uint32_t i = 0; i < n; i++) {
         CV *g = &v[i];
         const float *gn = &nrm[3 * i];
@@ -432,11 +442,9 @@ static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_
 #define MSRC(src, def) ((cv && (src) == 1 && has_c0) ? c0 : (cv && (src) == 2 && has_c1) ? c1 : (def))
         const float *md = MSRC(src_d, m), *ma = MSRC(src_a, m + 4), *ms = MSRC(src_s, m + 8), *me = MSRC(src_e, m + 12);
 #undef MSRC
-        float P[3], N[3];
-        for (int k = 0; k < 3; k++) {
-            P[k] = g->pos[0] * WV[k] + g->pos[1] * WV[4 + k] + g->pos[2] * WV[8 + k] + WV[12 + k];
-            N[k] = gn[0] * WV[k] + gn[1] * WV[4 + k] + gn[2] * WV[8 + k];
-        }
+        float P[3] = {0, 0, 0}, N[3];
+        for (int k = 0; k < 3; k++) N[k] = gn[0] * WV[k] + gn[1] * WV[4 + k] + gn[2] * WV[8 + k];
+        if (need_p) for (int k = 0; k < 3; k++) P[k] = g->pos[0] * WV[k] + g->pos[1] * WV[4 + k] + g->pos[2] * WV[8 + k] + WV[12 + k];
         float nl2 = N[0] * N[0] + N[1] * N[1] + N[2] * N[2];
         if (nl2 > 0) { float r = 1.0f / sqrtf(nl2); N[0] *= r; N[1] *= r; N[2] *= r; }
         float amb[3] = {gamb[0], gamb[1], gamb[2]}, dif[3] = {0, 0, 0}, spe[3] = {0, 0, 0};
@@ -884,6 +892,27 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
 #define SRC(a) ((const uint8_t *)G2H(sbase[(a)->stream] + first * sstride[(a)->stream] + (a)->offset))
     const Attr *a = &L.a[A_POS];
     conv_pos(s_vtx, SRC(a), sstride[a->stream], count, a->type);
+    /* Off-screen culling: the box around the vertices, projected; when all 8 corners are outside the same side of
+     * the view, nothing of the draw can show. In PMW2's levels over half of the draws are off screen (journal 9),
+     * and skipping them saves their conversion, CPU lighting and submission. */
+    if (!L.rhw && count >= 4) {
+        float mn[3] = {s_vtx[0].pos[0], s_vtx[0].pos[1], s_vtx[0].pos[2]}, mx[3] = {mn[0], mn[1], mn[2]};
+        for (uint32_t i = 1; i < count; i++) {
+            const float *q = s_vtx[i].pos;
+            for (int k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
+        }
+        float WV[16], M[16];
+        mat_mul(g_d3d.xf[256], g_d3d.xf[2], WV);
+        mat_mul(WV, g_d3d.xf[3], M);
+        uint32_t all_out = 63;
+        for (int c = 0; c < 8 && all_out; c++) {
+            float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2], v[4];
+            for (int k = 0; k < 4; k++) v[k] = x * M[k] + y * M[4 + k] + z * M[8 + k] + M[12 + k];
+            uint32_t o = (v[0] < -v[3]) | (v[0] > v[3]) << 1 | (v[1] < -v[3]) << 2 | (v[1] > v[3]) << 3 | (v[2] < 0) << 4 | (v[2] > v[3]) << 5;
+            all_out &= o;
+        }
+        if (all_out) { g_gl_dbg[8]++; return; }
+    }
     a = &L.a[A_COLOR0];
     if (a->present) conv_color(&s_vtx[0].c0, sizeof(CV) / 4, SRC(a), sstride[a->stream], count, a->type);
     else for (uint32_t i = 0; i < count; i++) s_vtx[i].c0 = 0xFFFFFFFFu;
@@ -933,6 +962,12 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
         }
     }
     if (S.white != 1) { S.white = 1; glColor4f(1, 1, 1, 1); }
+    if (getenv("PMW2_BLENDDBG")) { static uint32_t nb, nt, ntc; uint32_t pz = g_d3d.fvf & 0x400E;
+        nt++; if (!g_d3d.decl && pz >= 0x6 && pz <= 0xE) nb++; if ((g_d3d.tss[0][11] >> 16) || (g_d3d.tss[1][11] >> 16)) ntc++;
+        if (nt % 50000 == 0) host_log("  blenddbg: %u draws, %u with blend weights, vertexblend rs151=%u, %u with texcoord generation", nt, nb, g_d3d.rs[151], ntc); }
+#ifndef __vita__
+    if (getenv("PMW2_TESTCLAMP")) glEnable(0x864F /* GL_DEPTH_CLAMP */);
+#endif
     { static int dbg = -1; if (dbg < 0) { const char *e = getenv("PMW2_GLDBG"); dbg = e ? atoi(e) : 0; }
       if (dbg) {
       if (dbg & 1) glDisable(GL_CULL_FACE);
