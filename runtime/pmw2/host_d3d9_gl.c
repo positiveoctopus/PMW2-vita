@@ -26,6 +26,33 @@ uint32_t g_gl_dbg[8];   /* drawn, skipped: render target, no position, unbound s
 uint32_t g_gl_vis[4];   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
 static uint32_t s_gl_err_first;
 
+/* ---- GL state shadow ----
+ * vitaGL does real work for most state calls (shader selection, uniform uploads), and the draw path set every
+ * state on every draw (~450 a frame: ~18 ms on the Vita, journal 6). Each call goes through here and reaches GL
+ * only when the value changed. sh_reset() forgets everything: called after code that sets GL state directly
+ * (clear, gamma pass, init). */
+enum { C_DEPTH, C_BLEND, C_ALPHA, C_CULL, C_FOG, C_LIGHTING, C_NORMALIZE, C_SCISSOR, C_COLMAT, C_TEX0, C_TEX1, C_COUNT };
+static const GLenum k_caps[C_COUNT] = {GL_DEPTH_TEST, GL_BLEND, GL_ALPHA_TEST, GL_CULL_FACE, GL_FOG, GL_LIGHTING,
+                                       GL_NORMALIZE, GL_SCISSOR_TEST, GL_COLOR_MATERIAL, GL_TEXTURE_2D, GL_TEXTURE_2D};
+static struct {
+    int8_t cap[C_COUNT];
+    int active;                       /* glActiveTexture unit */
+    GLuint bound[2];
+    uint32_t env[2][8];               /* texture stage setup the unit's combiner holds */
+    uint32_t depthfunc, depthmask, blend[2], alpha[2], cull[2], colormask, fog[5], vp[6], sc[4];
+    uint32_t arrays;                  /* client arrays set up by the draw path */
+    int white;                        /* glColor4f(1,1,1,1) current */
+    int xf_rhw; uint32_t xf_vp[4]; float xf_p[16], xf_v[16], xf_w[16];
+} S;
+static void sh_reset(void) { memset(&S, 0xFF, sizeof S); }
+static inline void sh_cap(int c, int on) {
+    if (S.cap[c] == on) return;
+    S.cap[c] = (int8_t)on;
+    if (on) glEnable(k_caps[c]); else glDisable(k_caps[c]);
+}
+static inline void sh_active(int u) { if (S.active != u) { S.active = u; glActiveTexture(GL_TEXTURE0 + (GLenum)u); } }
+#define SH_SET2(f, a, b, call) do { if ((f)[0] != (uint32_t)(a) || (f)[1] != (uint32_t)(b)) { (f)[0] = (uint32_t)(a); (f)[1] = (uint32_t)(b); call; } } while (0)
+
 /* Where the draw lands, computed on the CPU from the D3D matrices (pos * World * View * Proj, D3D clip
  * rules: -w<=x,y<=w, 0<=z<=w). Tells "the geometry is off screen" apart from "the GPU path loses it". */
 static void clip_check(const float (*pos)[4], uint32_t stride_f, uint32_t n, int rhw) {
@@ -105,6 +132,7 @@ void d3d_gl_apply_gamma(void) {
     }
     glColorMask(1, 1, 1, 1);
     glColor4f(1, 1, 1, 1);
+    sh_reset();
 }
 
 /* Once per frame, before the flip: GL errors; on a few frames, what the screen holds (read back). */
@@ -128,7 +156,7 @@ void d3d_gl_frame_check(uint32_t frame) {
 }
 
 /* ---- textures ---- */
-typedef struct { GLuint id; uint32_t version; } GLTex;
+typedef struct { GLuint id; uint32_t version; uint32_t samp; } GLTex;   /* samp: sampler state the GL texture holds */
 static GLTex s_tex[D3D_MAX_RES];
 
 static inline uint32_t argb_to_rgba(uint32_t c) {   /* D3DCOLOR (bytes B,G,R,A) -> bytes R,G,B,A */
@@ -262,7 +290,8 @@ static GLuint texture_for(uint32_t idx1) {
     if (r->kind != RES_TEXTURE && r->kind != RES_CUBE) return 0;
     GLTex *t = &s_tex[i];
     if (t->id && r->obj != 0 && t->version == r->version + 1u) return t->id;
-    if (!t->id) glGenTextures(1, &t->id);
+    if (!t->id) { glGenTextures(1, &t->id); t->samp = 0xFFFFFFFFu; }
+    S.bound[0] = S.bound[1] = 0xFFFFFFFFu;
     if (r->kind == RES_CUBE) {
         glBindTexture(GL_TEXTURE_CUBE_MAP, t->id);
         for (int f = 0; f < 6; f++)
@@ -281,7 +310,7 @@ static GLuint texture_for(uint32_t idx1) {
     return t->id;
 }
 void d3d_gl_release_texture(int i) {
-    if (s_tex[i].id) { glDeleteTextures(1, &s_tex[i].id); s_tex[i].id = 0; }
+    if (s_tex[i].id) { glDeleteTextures(1, &s_tex[i].id); s_tex[i].id = 0; S.bound[0] = S.bound[1] = 0xFFFFFFFFu; }
 }
 
 /* ---- vertex layout (FVF or declaration) ---- */
@@ -518,8 +547,11 @@ static int setup_combine(int stage, int alpha) {
     glTexEnvf(GL_TEXTURE_ENV, scale, sc);
     return 1;
 }
-static void apply_sampler(int s, GLenum target, uint32_t levels) {
+static void apply_sampler(int s, GLenum target, uint32_t levels, uint32_t *cache) {
     uint32_t *ss = g_d3d.ss[s];
+    uint32_t key = (ss[1] & 7) | (ss[2] & 7) << 3 | (ss[5] >= 2) << 6 | (ss[6] >= 2) << 7 | (levels > 1 ? ss[7] & 3 : 0) << 8;
+    if (*cache == key) return;
+    *cache = key;
     GLint wrap[5] = {GL_REPEAT, GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE};
     glTexParameteri(target, GL_TEXTURE_WRAP_S, wrap[ss[1] < 5 ? ss[1] : 0]);
     glTexParameteri(target, GL_TEXTURE_WRAP_T, wrap[ss[2] < 5 ? ss[2] : 0]);
@@ -534,34 +566,41 @@ static void apply_sampler(int s, GLenum target, uint32_t levels) {
 static int s_stage_tc[2];
 static GLuint s_white_tex;
 static int apply_stages(void) {
-    float tf[4];
-    color4(g_d3d.rs[60], tf);
     int n = 0;
     for (int s = 0; s < 2; s++) {
-        glActiveTexture(GL_TEXTURE0 + s);
-        if (g_d3d.tss[s][1] <= 1 || (s > 0 && n < s)) { glDisable(GL_TEXTURE_2D); CUBE_ENABLE(glDisable); continue; }
+        if (g_d3d.tss[s][1] <= 1 || (s > 0 && n < s)) {
+            if (S.cap[C_TEX0 + s] != 0) { sh_active(s); sh_cap(C_TEX0 + s, 0); CUBE_ENABLE(glDisable); }
+            continue;
+        }
         GLuint id = texture_for(g_d3d.tex[s]);
         int cube = id && g_d3d_res[g_d3d.tex[s] - 1].kind == RES_CUBE;
         /* No texture on the stage: in D3D, D3DTA_TEXTURE then reads opaque white. PMW2's lit models use
          * colour = DIFFUSE, alpha = TEXTURE with no texture; vitaGL read alpha 0 there and the models vanished. */
         int white = !id;
         if (white) id = s_white_tex;
+        sh_active(s);
 #ifdef __vita__
-        glEnable(GL_TEXTURE_2D);                         /* vitaGL: one enable per unit, the binding picks 2D/cube */
+        sh_cap(C_TEX0 + s, 1);                           /* vitaGL: one enable per unit, the binding picks 2D/cube */
 #else
-        glEnable(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D);
-        glDisable(cube ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP);
+        if (cube) { glEnable(GL_TEXTURE_CUBE_MAP); glDisable(GL_TEXTURE_2D); S.cap[C_TEX0 + s] = 0; }
+        else { sh_cap(C_TEX0 + s, 1); glDisable(GL_TEXTURE_CUBE_MAP); }
 #endif
-        glBindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, id);
-        if (id && !white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&g_d3d_res[g_d3d.tex[s] - 1]));
-        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-        glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, tf);
-        setup_combine(s, 0);
-        setup_combine(s, 1);
+        if (S.bound[s] != id) { S.bound[s] = id; glBindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, id); }
+        if (!white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&g_d3d_res[g_d3d.tex[s] - 1]),
+                                  &s_tex[g_d3d.tex[s] - 1].samp);
+        uint32_t *ts = g_d3d.tss[s], *e = S.env[s];
+        if (e[0] != ts[1] || e[1] != ts[2] || e[2] != ts[3] || e[3] != ts[4] || e[4] != ts[5] || e[5] != ts[6] || e[6] != g_d3d.rs[60]) {
+            e[0] = ts[1]; e[1] = ts[2]; e[2] = ts[3]; e[3] = ts[4]; e[4] = ts[5]; e[5] = ts[6]; e[6] = g_d3d.rs[60];
+            float tf[4];
+            color4(g_d3d.rs[60], tf);
+            glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+            glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, tf);
+            setup_combine(s, 0);
+            setup_combine(s, 1);
+        }
         s_stage_tc[s] = (int)(g_d3d.tss[s][11] & 7u);
         n = s + 1;
     }
-    glActiveTexture(GL_TEXTURE0);
     return n;
 }
 
@@ -580,6 +619,7 @@ static void light1(GLenum l, GLenum p, float v) {
 static void apply_lights(void) {
     glMatrixMode(GL_MODELVIEW);
     glLoadMatrixf(g_d3d.xf[2]);                              /* lights are given in world space */
+    S.xf_rhw = -1;
     for (int i = 0; i < 8; i++) {
         GLenum L = GL_LIGHT0 + (GLenum)i;
         if (!g_d3d.light_on[i]) { glDisable(L); continue; }
@@ -615,25 +655,30 @@ static void apply_lights(void) {
 
 static void apply_state(int lit, int has_color) {
     uint32_t *rs = g_d3d.rs;
-    if (rs[7]) { glEnable(GL_DEPTH_TEST); glDepthFunc(k_cmp[rs[23] < 9 ? rs[23] : 8]); } else glDisable(GL_DEPTH_TEST);
-    glDepthMask(rs[14] ? GL_TRUE : GL_FALSE);
-    if (rs[27]) { glEnable(GL_BLEND); glBlendFunc(blend_factor(rs[19]), blend_factor(rs[20])); } else glDisable(GL_BLEND);
-    if (rs[15]) { glEnable(GL_ALPHA_TEST); glAlphaFunc(k_cmp[rs[25] < 9 ? rs[25] : 8], (float)(rs[24] & 255) / 255.0f); }
-    else glDisable(GL_ALPHA_TEST);
-    if (rs[22] == 1) glDisable(GL_CULL_FACE);
-    else { glEnable(GL_CULL_FACE); glFrontFace(GL_CW); glCullFace(rs[22] == 3 ? GL_BACK : GL_FRONT); }
-    uint32_t cw = rs[168];
-    glColorMask(cw & 1, (cw >> 1) & 1, (cw >> 2) & 1, (cw >> 3) & 1);
+    sh_cap(C_DEPTH, rs[7] != 0);
+    if (rs[7]) { uint32_t f = rs[23] < 9 ? rs[23] : 8; if (S.depthfunc != f) { S.depthfunc = f; glDepthFunc(k_cmp[f]); } }
+    if (S.depthmask != (rs[14] != 0)) { S.depthmask = rs[14] != 0; glDepthMask(rs[14] ? GL_TRUE : GL_FALSE); }
+    sh_cap(C_BLEND, rs[27] != 0);
+    if (rs[27]) SH_SET2(S.blend, rs[19], rs[20], glBlendFunc(blend_factor(rs[19]), blend_factor(rs[20])));
+    sh_cap(C_ALPHA, rs[15] != 0);
+    if (rs[15]) SH_SET2(S.alpha, rs[25], rs[24] & 255, glAlphaFunc(k_cmp[rs[25] < 9 ? rs[25] : 8], (float)(rs[24] & 255) / 255.0f));
+    sh_cap(C_CULL, rs[22] != 1);
+    if (rs[22] != 1) SH_SET2(S.cull, rs[22] == 3, 0, (glFrontFace(GL_CW), glCullFace(rs[22] == 3 ? GL_BACK : GL_FRONT)));
+    uint32_t cw = rs[168] & 15;
+    if (S.colormask != cw) { S.colormask = cw; glColorMask(cw & 1, (cw >> 1) & 1, (cw >> 2) & 1, (cw >> 3) & 1); }
+    sh_cap(C_FOG, rs[28] != 0);
     if (rs[28]) {
-        float fc[4]; color4(rs[34], fc);
-        glEnable(GL_FOG);
-        glFogfv(GL_FOG_COLOR, fc);
         uint32_t mode = rs[35] ? rs[35] : rs[140];
-        if (mode == 3 || mode == 0) { glFogi(GL_FOG_MODE, GL_LINEAR); glFogf(GL_FOG_START, rsf(36)); glFogf(GL_FOG_END, rsf(37)); }
-        else { glFogi(GL_FOG_MODE, mode == 1 ? GL_EXP : GL_EXP2); glFogf(GL_FOG_DENSITY, rsf(38)); }
-    } else glDisable(GL_FOG);
+        if (S.fog[0] != rs[34] || S.fog[1] != mode || S.fog[2] != rs[36] || S.fog[3] != rs[37] || S.fog[4] != rs[38]) {
+            S.fog[0] = rs[34]; S.fog[1] = mode; S.fog[2] = rs[36]; S.fog[3] = rs[37]; S.fog[4] = rs[38];
+            float fc[4]; color4(rs[34], fc);
+            glFogfv(GL_FOG_COLOR, fc);
+            if (mode == 3 || mode == 0) { glFogi(GL_FOG_MODE, GL_LINEAR); glFogf(GL_FOG_START, rsf(36)); glFogf(GL_FOG_END, rsf(37)); }
+            else { glFogi(GL_FOG_MODE, mode == 1 ? GL_EXP : GL_EXP2); glFogf(GL_FOG_DENSITY, rsf(38)); }
+        }
+    }
     if (lit) {
-        glEnable(GL_LIGHTING);
+        sh_cap(C_LIGHTING, 1);
         float amb[4]; color4(rs[139], amb);
         glLightModelfv(GL_LIGHT_MODEL_AMBIENT, amb);
         const float *m = g_d3d.material;           /* Diffuse, Ambient, Specular, Emissive, Power */
@@ -643,28 +688,38 @@ static void apply_state(int lit, int has_color) {
         glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, rs[29] ? m + 8 : (const float[4]){0, 0, 0, 1});
         glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, m + 12);
         glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, m[16] > 128.0f ? 128.0f : m[16]);
-        if (cv && rs[145] == 1) { glEnable(GL_COLOR_MATERIAL); glColorMaterial(GL_FRONT_AND_BACK, rs[147] == 1 ? GL_AMBIENT_AND_DIFFUSE : GL_DIFFUSE); }
-        else if (cv && rs[147] == 1) { glEnable(GL_COLOR_MATERIAL); glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT); }
-        else glDisable(GL_COLOR_MATERIAL);
+        if (cv && rs[145] == 1) { sh_cap(C_COLMAT, 1); glColorMaterial(GL_FRONT_AND_BACK, rs[147] == 1 ? GL_AMBIENT_AND_DIFFUSE : GL_DIFFUSE); }
+        else if (cv && rs[147] == 1) { sh_cap(C_COLMAT, 1); glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT); }
+        else sh_cap(C_COLMAT, 0);
         apply_lights();
-    } else glDisable(GL_LIGHTING);
-    if (rs[143]) glEnable(GL_NORMALIZE); else glDisable(GL_NORMALIZE);
+    } else sh_cap(C_LIGHTING, 0);
+    sh_cap(C_NORMALIZE, rs[143] != 0);
 }
 
 static void apply_viewport(void) {
     uint32_t *v = g_d3d.viewport;
     float mn, mx;
     memcpy(&mn, &v[4], 4); memcpy(&mx, &v[5], 4);
-    glViewport((GLint)v[0], s_rt_h - (GLint)v[1] - (GLint)v[3], (GLsizei)v[2], (GLsizei)v[3]);
-    glDepthRange(mn, mx);
+    if (memcmp(S.vp, v, 24)) {
+        memcpy(S.vp, v, 24);
+        glViewport((GLint)v[0], s_rt_h - (GLint)v[1] - (GLint)v[3], (GLsizei)v[2], (GLsizei)v[3]);
+        glDepthRange(mn, mx);
+    }
+    sh_cap(C_SCISSOR, g_d3d.rs[174] != 0);
     if (g_d3d.rs[174]) {                                 /* SCISSORTESTENABLE */
         int32_t *s = g_d3d.scissor;
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(s[0], s_rt_h - s[3], s[2] - s[0], s[3] - s[1]);
-    } else glDisable(GL_SCISSOR_TEST);
+        if (memcmp(S.sc, s, 16)) { memcpy(S.sc, s, 16); glScissor(s[0], s_rt_h - s[3], s[2] - s[0], s[3] - s[1]); }
+    }
 }
 
 static void apply_transforms(int rhw) {
+    if (rhw) {
+        if (S.xf_rhw == 1 && !memcmp(S.xf_vp, g_d3d.viewport, 16)) return;
+        S.xf_rhw = 1; memcpy(S.xf_vp, g_d3d.viewport, 16);
+    } else {
+        if (S.xf_rhw == 0 && !memcmp(S.xf_p, g_d3d.xf[3], 64) && !memcmp(S.xf_v, g_d3d.xf[2], 64) && !memcmp(S.xf_w, g_d3d.xf[256], 64)) return;
+        S.xf_rhw = 0; memcpy(S.xf_p, g_d3d.xf[3], 64); memcpy(S.xf_v, g_d3d.xf[2], 64); memcpy(S.xf_w, g_d3d.xf[256], 64);
+    }
     glMatrixMode(GL_PROJECTION);
     if (rhw) {
         /* screen-space vertices: x,y in pixels of the viewport's render target, z 0..1 */
@@ -698,6 +753,7 @@ void d3d_gl_init(int w, int h) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    sh_reset();
 }
 
 void d3d_gl_set_targets(void) {
@@ -729,6 +785,7 @@ void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color
         glClear(b);
     }
     glDisable(GL_SCISSOR_TEST);
+    sh_reset();
 }
 
 static GLenum prim_mode(uint32_t type, uint32_t count, uint32_t *nverts) {
@@ -875,7 +932,7 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
                          key[i] & 31, key[i] >> 5 & 31, key[i] >> 10 & 31, key[i] >> 15 & 31, key[i] >> 20 & 31, key[i] >> 25 & 1, key[i] >> 26 & 1, key[i] >> 27 & 1, cnt[i]);
         }
     }
-    glColor4f(1, 1, 1, 1);
+    if (S.white != 1) { S.white = 1; glColor4f(1, 1, 1, 1); }
     { static int dbg = -1; if (dbg < 0) { const char *e = getenv("PMW2_GLDBG"); dbg = e ? atoi(e) : 0; }
       if (dbg) {
       if (dbg & 1) glDisable(GL_CULL_FACE);
@@ -883,7 +940,8 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
       if (dbg & 4) { glActiveTexture(GL_TEXTURE0); glDisable(GL_TEXTURE_2D); glActiveTexture(GL_TEXTURE1); glDisable(GL_TEXTURE_2D); glActiveTexture(GL_TEXTURE0); }
       if (dbg & 8) { glDisable(GL_BLEND); glDisable(GL_ALPHA_TEST); }
       if (dbg & 16) { glDisable(GL_LIGHTING); glDisable(GL_FOG); }
-      if (dbg & 32) { glDisableClientState(GL_COLOR_ARRAY); glColor4f(1, 1, 1, 1); } } }
+      if (dbg & 32) { glDisableClientState(GL_COLOR_ARRAY); glColor4f(1, 1, 1, 1); }
+      sh_reset(); } }
 
     /* indices, rebased to the converted range */
     uint16_t *idx = NULL;
@@ -930,6 +988,11 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
     vglBufferData(GL_ARRAY_BUFFER, gv);
     vbase = NULL;
 #endif
+#ifdef __vita__
+    /* the pointers are offsets into the scratch buffer object: the same every draw, set once */
+    if (S.arrays != 1) {
+        S.arrays = 1;
+#endif
     glEnableClientState(GL_VERTEX_ARRAY);
     glVertexPointer(3, GL_FLOAT, sizeof(CV), vbase + offsetof(CV, pos));
     glDisableClientState(GL_NORMAL_ARRAY);
@@ -941,6 +1004,9 @@ static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, ui
         glTexCoordPointer(2, GL_FLOAT, sizeof(CV), vbase + offsetof(CV, t) + 8u * (uint32_t)t);
     }
     glClientActiveTexture(GL_TEXTURE0);
+#ifdef __vita__
+    }
+#endif
     if (indexed) {
 #ifdef __vita__
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_scratch_ibo);

@@ -34,6 +34,8 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    attributo con percorsi veloci (FLOAT3, D3DCOLOR, FLOAT2), solo i 2 set di coordinate usati; sulla Vita una sola
    copia nella memoria GPU (vglAllocFromScratch + vglBufferData) invece delle 4 copie per disegno di vitaGL, anche
    per gli indici. Controllo di visibilità sulla CPU solo ogni 16 fotogrammi. PC: immagine invariata (92,108,83).
+2. Stato GL: ogni stato (test, fusione, nebbia, viewport, matrici, texture, combinatori, campionatori per texture,
+   puntatori dei vertici) viene inviato a vitaGL solo quando cambia. PC: 0,4 -> 0,1 ms, immagine invariata.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
