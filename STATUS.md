@@ -3,8 +3,12 @@
 Target: 30 FPS bloccati (vblank), CPU 444 MHz / GPU 166 MHz (nessun overclock; Wi-Fi e Bluetooth spenti),
 RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct3D 9 sopra vitaGL.
 
-## Verificato sulla Vita
-- (niente: la console non è collegata)
+## Verificato sulla Vita (journal inviati dall'utente)
+- Prova 1: crash per accesso float non allineato (0x556992) -> accessi MEMF/MEMD/SMEM64 "packed". Corretto.
+- Prova 2: nessun crash. Il gioco carica, anima il modello di Pac-Man (eventi "footstep") e gira a 30 fps
+  stabili (56 disegni/fotogramma) dopo ~2 minuti di caricamento. Schermo nero: era ancora nella fase di
+  caricamento/filmati (anche su PC quei primi fotogrammi sono neri: 0% di pixel colorati misurati).
+  Causa della lentezza: la decodifica dei suoni .ogg nel codice tradotto (funzioni Vorbis 0x638C10/0x639710).
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
@@ -24,6 +28,12 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   le funzioni che "cadono" nella successiva la chiamano (fix_c.py); ascoltatore 3D DirectSound; SetWindowPos
   invia WM_SIZE; larghezza/altezza schermo (0x7C417C/0x7C4180, usate dal fix widescreen) impostate a CreateDevice.
 - Il renderer e il runtime Vita compilano con vitaGL (nessuna funzione GL mancante).
+- Ogg Vorbis nativo (runtime/pmw2/host_pmw2_ogg.c): le 5 funzioni vorbisfile chiamate dal gioco (ov_open, ov_info,
+  ov_read, ov_pcm_seek, ov_clear) sostituite da libvorbisfile (VitaSDK su Vita). PC: 1024 file / 72 MB decodificati
+  in 1,6 s in totale. Meccanismo generale: runtime/pmw2/overrides.txt + tools/pmw2/apply_overrides.py.
+- Diagnostica nel journal: per ogni rapporto, dove cadono i disegni (in vista / fuori / dietro la camera, calcolato
+  sulla CPU), errori GL, e ai fotogrammi 30/90/200/400/800/ogni 1800 la percentuale di pixel non neri sullo schermo.
+  PC, menu: 97,8% di pixel colorati, 0 errori GL.
 
 ## Installazione sulla Vita (prima prova, non ancora verificata)
 1. `ur0:data/libshacccg.suprx` (estratto dalla propria Vita con ShaRKBR33D): senza, vitaGL non disegna.

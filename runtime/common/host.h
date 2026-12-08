@@ -119,6 +119,7 @@ void     host_user32_input_report(void);
 /* Appelle une fonction du jeu (__stdcall) depuis l'hôte, en sauvegardant l'état du
  * thread x86 virtuel : sert aux rappels du système (procédure de fenêtre…). */
 uint32_t host_call_guest(uint32_t fn_va, int nargs, const uint32_t *args);
+uint32_t host_call_guest_cdecl(uint32_t fn_va, int nargs, const uint32_t *args);   /* the caller pops the arguments */
 /* Dote le thread hôte courant d'un contexte x86 (pile, faux TEB) s'il n'en a pas. */
 void host_ensure_guest_context(void);
 

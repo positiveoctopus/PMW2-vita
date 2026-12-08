@@ -1,0 +1,7 @@
+# Translated game functions replaced by host code (tools/pmw2/apply_overrides.py).
+# Ogg Vorbis (runtime/pmw2/host_pmw2_ogg.c): native libvorbisfile instead of the game's own copy
+0x00569CF0   # ov_open
+0x0056B3A0   # ov_info
+0x0056B420   # ov_read
+0x0056AA80   # ov_pcm_seek
+0x00569050   # ov_clear

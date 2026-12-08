@@ -258,7 +258,10 @@ void xbox_Cpuid(uint32_t leaf, uint32_t subleaf, uint32_t out[4]) {
  * on exécute la fonction traduite, puis on restaure l'état d'avant. */
 #define CALLBACK_RET_SENTINEL 0xFFFFFFF0u
 
-uint32_t host_call_guest(uint32_t fn_va, int nargs, const uint32_t *args) {
+static uint32_t call_guest(uint32_t fn_va, int nargs, const uint32_t *args, int callee_pops);
+uint32_t host_call_guest(uint32_t fn_va, int nargs, const uint32_t *args) { return call_guest(fn_va, nargs, args, 1); }
+uint32_t host_call_guest_cdecl(uint32_t fn_va, int nargs, const uint32_t *args) { return call_guest(fn_va, nargs, args, 0); }
+static uint32_t call_guest(uint32_t fn_va, int nargs, const uint32_t *args, int callee_pops) {
     recomp_func_t f = recomp_lookup(fn_va);
     if (!f) {
         host_record_missing_code(fn_va);
@@ -278,9 +281,9 @@ uint32_t host_call_guest(uint32_t fn_va, int nargs, const uint32_t *args) {
 
     f();
     uint32_t result = g_eax;
-    if (g_esp != sp + 4u + 4u * (uint32_t)nargs)
-        host_log("  (rappel 0x%08X : pile du jeu décalée de %d octets au retour)", fn_va,
-                 (int)(g_esp - (sp + 4u + 4u * (uint32_t)nargs)));
+    uint32_t want = sp + 4u + (callee_pops ? 4u * (uint32_t)nargs : 0u);
+    if (g_esp != want)
+        host_log("  (rappel 0x%08X : pile du jeu décalée de %d octets au retour)", fn_va, (int)(g_esp - want));
 
     g_eax = s_eax; g_ebx = s_ebx; g_ecx = s_ecx; g_edx = s_edx; g_esi = s_esi; g_edi = s_edi;
     g_esp = s_esp; g_ebp = s_ebp; g_seh_ebp = s_seh; g_eflags = s_efl; g_df = s_df; g_fp_top = s_top;

@@ -590,7 +590,7 @@ static void dv_Present(void) {
     if (s_frame_t0) { uint64_t d = now - s_frame_t0; if (d > s_frame_max) s_frame_max = d; }
     s_frame_t0 = now;
     host_d3d9_present_hook();
-    if (s_gfx_ok) host_gfx_present();
+    if (s_gfx_ok) { void d3d_gl_frame_check(uint32_t); d3d_gl_frame_check(g_host_frames); host_gfx_present(); }
     if (g_host_frames == 1500) { void host_input_report(void); host_input_report(); }
     g_host_frames++;
     s_report_frames++;
@@ -606,7 +606,11 @@ static void dv_Present(void) {
         { extern uint32_t g_gl_dbg[8];
           host_log("    draws: %u drawn, skipped %u (render target) %u (no position) %u (unbound stream); %u screen-space, %u lit, %u declarations, %u indexed",
                    g_gl_dbg[0], g_gl_dbg[1], g_gl_dbg[2], g_gl_dbg[3], g_gl_dbg[4], g_gl_dbg[5], g_gl_dbg[6], g_gl_dbg[7]);
-          memset(g_gl_dbg, 0, sizeof g_gl_dbg); }
+          memset(g_gl_dbg, 0, sizeof g_gl_dbg);
+          extern uint32_t g_gl_vis[4];
+          host_log("    where they land: %u in view, %u outside the view, %u behind the camera; GL errors %u",
+                   g_gl_vis[0], g_gl_vis[1], g_gl_vis[2], g_gl_vis[3]);
+          memset(g_gl_vis, 0, 3 * sizeof g_gl_vis[0]); }
         s_last_report = now;
         s_report_frames = 0;
         s_frame_max = 0;

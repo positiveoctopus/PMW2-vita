@@ -16,6 +16,59 @@ static int s_rt_w, s_rt_h;
 static int s_skip_rt;            /* drawing into a render target other than the back buffer (not handled yet) */
 static uint32_t s_unsupported_logged[8];
 uint32_t g_gl_dbg[8];   /* drawn, skipped: render target, no position, unbound stream, rhw, lit, decl, indexed */
+uint32_t g_gl_vis[4];   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
+static uint32_t s_gl_err_first;
+
+/* Where the draw lands, computed on the CPU from the D3D matrices (pos * World * View * Proj, D3D clip
+ * rules: -w<=x,y<=w, 0<=z<=w). Tells "the geometry is off screen" apart from "the GPU path loses it". */
+static void clip_check(const float (*pos)[4], uint32_t stride_f, uint32_t n, int rhw) {
+    int inside = 0, behind = 1;
+    uint32_t step = n > 32 ? n / 32 : 1;
+    const float *W = g_d3d.xf[256], *V = g_d3d.xf[2], *P = g_d3d.xf[3];
+    for (uint32_t i = 0; i < n; i += step) {
+        const float *v = (const float *)((const char *)pos + (size_t)i * stride_f);
+        float c[4];
+        if (rhw) {
+            float X = (float)g_d3d.viewport[0], Y = (float)g_d3d.viewport[1], Wd = (float)g_d3d.viewport[2], H = (float)g_d3d.viewport[3];
+            int in = v[0] >= X && v[0] <= X + Wd && v[1] >= Y && v[1] <= Y + H;
+            inside |= in; behind = 0;
+            if (in) break;
+            continue;
+        }
+        float a[4] = {v[0], v[1], v[2], 1.0f}, b[4], d[4];
+        for (int k = 0; k < 4; k++) b[k] = a[0] * W[k] + a[1] * W[4 + k] + a[2] * W[8 + k] + a[3] * W[12 + k];
+        for (int k = 0; k < 4; k++) d[k] = b[0] * V[k] + b[1] * V[4 + k] + b[2] * V[8 + k] + b[3] * V[12 + k];
+        for (int k = 0; k < 4; k++) c[k] = d[0] * P[k] + d[1] * P[4 + k] + d[2] * P[8 + k] + d[3] * P[12 + k];
+        if (c[3] > 0) behind = 0;
+        int o[6] = {c[0] < -c[3], c[0] > c[3], c[1] < -c[3], c[1] > c[3], c[2] < 0, c[2] > c[3]};
+        int in = 1;
+        for (int k = 0; k < 6; k++) if (o[k]) in = 0;
+        if (in) { inside = 1; break; }
+    }
+    if (inside) g_gl_vis[0]++;
+    else if (behind) g_gl_vis[2]++;
+    else g_gl_vis[1]++;
+}
+
+/* Once per frame, before the flip: GL errors; on a few frames, what the screen holds (read back). */
+void d3d_gl_frame_check(uint32_t frame) {
+    for (GLenum e; (e = glGetError()) != GL_NO_ERROR;) { if (!g_gl_vis[3]++) s_gl_err_first = e; }
+    if (frame != 30 && frame != 90 && frame != 200 && frame != 400 && frame != 800 && frame % 1800 != 0) return;
+    if (!s_ready) return;
+    static uint8_t *px;
+    if (!px) px = malloc((size_t)s_rt_w * s_rt_h * 4);
+    if (!px) return;
+    glReadPixels(0, 0, s_rt_w, s_rt_h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    uint64_t sum[3] = {0, 0, 0}, lit = 0, n = (uint64_t)s_rt_w * s_rt_h;
+    for (uint64_t i = 0; i < n; i++) {
+        const uint8_t *q = px + 4 * i;
+        sum[0] += q[0]; sum[1] += q[1]; sum[2] += q[2];
+        if (q[0] + q[1] + q[2] > 24) lit++;
+    }
+    host_log("    screen (frame %u): %.1f%% of pixels not black, average colour %u,%u,%u; GL errors so far %u (first 0x%X)",
+             frame, 100.0 * (double)lit / (double)n, (unsigned)(sum[0] / n), (unsigned)(sum[1] / n), (unsigned)(sum[2] / n),
+             g_gl_vis[3], s_gl_err_first);
+}
 
 /* ---- textures ---- */
 typedef struct { GLuint id; uint32_t version; } GLTex;
@@ -481,6 +534,7 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
         memset(o->tex, 0, sizeof o->tex);
     }
     int lit = !L.rhw && g_d3d.rs[137] && L.a[A_NORMAL].present;
+    clip_check((const float (*)[4])s_vtx[0].pos, sizeof(GV), count, L.rhw);
     g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[5] += lit; g_gl_dbg[6] += g_d3d.decl != 0; g_gl_dbg[7] += indexed;
     apply_viewport();
     apply_state(lit, L.a[A_COLOR0].present);
