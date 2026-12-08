@@ -240,7 +240,16 @@ static void w_SetWindowPos(void) {
         if (!(flags & 2u)) { s_win[i].x = (int32_t)ARG(2); s_win[i].y = (int32_t)ARG(3); }     /* SWP_NOMOVE */
         if (!(flags & 1u)) { s_win[i].w = (int32_t)ARG(4); s_win[i].h = (int32_t)ARG(5); }     /* SWP_NOSIZE */
     }
+    uint32_t hwnd = ARG(0);
+    host_log("  SetWindowPos(0x%08X, %d,%d %dx%d, flags 0x%X)", hwnd, (int)ARG(2), (int)ARG(3), (int)ARG(4), (int)ARG(5), flags);
     STDCALL_RET(7, PORT_TRUE);
+    /* Windows sends WM_MOVE and WM_SIZE from inside SetWindowPos (PMW2 reads its screen size there) */
+    if (i >= 0) {
+        uint32_t ret_eax = g_eax;
+        if (!(flags & 2u)) send(hwnd, 0x0003, 0, (uint32_t)(s_win[i].x & 0xFFFF) | (uint32_t)s_win[i].y << 16);
+        if (!(flags & 1u)) send(hwnd, 0x0005, 0, (uint32_t)(s_win[i].w & 0xFFFF) | (uint32_t)s_win[i].h << 16);
+        g_eax = ret_eax;
+    }
 }
 static void w_GetWindowRect(void) {
     int i = win_index(ARG(0));

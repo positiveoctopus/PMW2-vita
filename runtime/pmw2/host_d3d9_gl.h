@@ -1,0 +1,21 @@
+/* OpenGL headers for the D3D9 renderer: vitaGL on the Vita, Mesa (OSMesa) on the Linux test build. */
+#ifndef HOST_D3D9_GL_H
+#define HOST_D3D9_GL_H
+#ifdef __vita__
+#include <vitaGL.h>
+#else
+#define GL_GLEXT_PROTOTYPES 1
+#include <GL/gl.h>
+#include <GL/glext.h>
+#endif
+void d3d_gl_init(int w, int h);
+void d3d_gl_set_targets(void);
+void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z, uint32_t stencil);
+void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
+                 uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt);
+void d3d_gl_release_texture(int i);
+uint64_t d3d_gl_upload_bytes(void);
+/* platform side: create the context (once), show the frame */
+int host_gfx_begin(int w, int h);
+void host_gfx_present(void);
+#endif
