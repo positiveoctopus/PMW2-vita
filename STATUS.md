@@ -17,9 +17,22 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
 - Traduzione x86 -> C: 10.132 funzioni, 0 errori, 1,52 M righe; 9 salti verso indirizzi spazzatura -> rc_bad_target.
 - Il C compila per ARM (arm-vita-eabi-gcc 15.2, -O2 Thumb-2): 16 blocchi, 16,0 MB di codice, 8,5 min su 4 core.
 
+- Build Linux: il gioco arriva al menu principale e lo disegna con il renderer OpenGL (OSMesa, software):
+  ~455 chiamate di disegno per fotogramma, ~50 fps in software, 90 s senza blocchi. Pipeline fissa D3D9 (il gioco
+  non crea shader): texture (DXT diretti, altri formati convertiti), stati, stadi texture (GL_COMBINE), luci, nebbia.
+- Correzioni: `DC D0` a 0x4A5690 (alias x87 non decodificabile) -> NOP; caso di switch 0x4A5308 come seme;
+  le funzioni che "cadono" nella successiva la chiamano (fix_c.py); ascoltatore 3D DirectSound; SetWindowPos
+  invia WM_SIZE; larghezza/altezza schermo (0x7C417C/0x7C4180, usate dal fix widescreen) impostate a CreateDevice.
+- Il renderer e il runtime Vita compilano con vitaGL (nessuna funzione GL mancante).
+
+## Installazione sulla Vita (prima prova, non ancora verificata)
+1. `ur0:data/libshacccg.suprx` (estratto dalla propria Vita con ShaRKBR33D): senza, vitaGL non disegna.
+2. Copiare la cartella del gioco del PC (PMW2-1..4.dat, netdata, music, Bink) in `ux0:data/pmw2/`.
+3. Installare `pmw2.vpk` (VitaShell). Il log è in `ux0:data/pmw2/journal.txt`: mandarlo dopo la prova.
+
 ## Da fare / noto
+- Render su texture (effetti): per ora saltato. Filmati Bink: non riprodotti.
 - 64 stub CRT `_adj_fdiv_*` (0x625094–0x625512) non letti: da sostituire con codice nativo.
-- patch.dll init (0x1101970): pool di 25 MB del gioco (globali 0x706aa8–0x706abc) da chiamare all'avvio.
 - Registri x86 senza emutls (come PES5 gen_recomp_cpu.py), runtime Vita, D3D9 su vitaGL, DirectSound,
   DirectInput, Bink, build Linux di prova.
 

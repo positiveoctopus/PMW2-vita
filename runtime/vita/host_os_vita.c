@@ -1,8 +1,8 @@
-/* host_os.h pour la PS Vita (sceKernel, sceIo, sceRtc).
- *   ux0:data/pes5/PES5.exe     : l'exe traduit (copie de référence)
- *   ux0:data/pes5/dat/...      : données du jeu
- *   ux0:data/pes5/sauvegarde/  : le « Documents » du jeu (réglages, sauvegardes)
- *   ux0:data/pes5/journal.txt  : journal du runtime */
+/* host_os.h for the PS Vita (sceKernel, sceIo, sceRtc).
+ *   app0:PMW2_flat.exe          : the flattened image the code was translated from (in the .vpk)
+ *   ux0:data/pmw2/              : the game folder (PMW2-1..4.dat, netdata, music, Bink), copied from the PC
+ *   ux0:data/pmw2/save/         : the game's "Documents" (settings, saves)
+ *   ux0:data/pmw2/journal.txt   : runtime log */
 #include "host_os.h"
 
 #include <stdlib.h>
@@ -16,14 +16,14 @@
 #include <psp2/io/dirent.h>
 #include <psp2/rtc.h>
 
-#define DATA_DIR "ux0:data/pes5"
+#define DATA_DIR "ux0:data/pmw2"
 
 /* ---- Verrous ---- */
 struct HostLock { SceKernelLwMutexWork work; };
 
 HostLock *host_lock_create(void) {
     HostLock *l = memalign(8, sizeof *l);
-    sceKernelCreateLwMutex(&l->work, "pes5_verrou", SCE_KERNEL_MUTEX_ATTR_RECURSIVE, 0, NULL);
+    sceKernelCreateLwMutex(&l->work, "pmw2_lock", SCE_KERNEL_MUTEX_ATTR_RECURSIVE, 0, NULL);
     return l;
 }
 void host_lock_enter(HostLock *l) { sceKernelLockLwMutex(&l->work, 1, NULL); }
@@ -33,8 +33,8 @@ static SceKernelLwMutexWork s_wake_mx __attribute__((aligned(8)));
 static SceKernelLwCondWork s_wake_cv __attribute__((aligned(8)));
 static volatile uint32_t s_wake_gen, s_wake_waiters;
 void host_os_wake_init(void) {
-    sceKernelCreateLwMutex(&s_wake_mx, "pes5_reveil", 0, 0, NULL);
-    sceKernelCreateLwCond(&s_wake_cv, "pes5_reveil", 0, &s_wake_mx, NULL);
+    sceKernelCreateLwMutex(&s_wake_mx, "pmw2_wake", 0, 0, NULL);
+    sceKernelCreateLwCond(&s_wake_cv, "pmw2_wake", 0, &s_wake_mx, NULL);
 }
 uint32_t host_os_wake_gen(void) { return __atomic_load_n(&s_wake_gen, __ATOMIC_ACQUIRE); }
 void host_os_wake_all(void) {
@@ -58,7 +58,7 @@ void host_lock_leave(HostLock *l) { sceKernelUnlockLwMutex(&l->work, 1); }
 struct HostEvent { SceUID sema; };
 HostEvent *host_os_event_create(void) {
     HostEvent *e = malloc(sizeof *e);
-    e->sema = sceKernelCreateSema("pes5_signal", 0, 0, 1, NULL);
+    e->sema = sceKernelCreateSema("pmw2_signal", 0, 0, 1, NULL);
     return e;
 }
 void host_os_event_signal(HostEvent *e) { sceKernelSignalSema(e->sema, 1); }
@@ -95,7 +95,7 @@ void host_os_local_time(HostTime *t) {
  * tampon en mémoire, qu'un thread d'écriture vide sur la carte toutes les 100 ms (tampon
  * plein : il est écrit tout de suite). host_os_exit écrit ce qui reste avant de quitter.
  * Un plantage brutal peut perdre les 100 dernières ms du journal : pour chercher un
- * plantage, le fichier ux0:data/pes5/journal_immediat.txt (contenu sans importance)
+ * plantage, le fichier ux0:data/pmw2/journal_immediat.txt (contenu sans importance)
  * rétablit l'écriture immédiate de chaque ligne. */
 #define LOG_BUF (64u << 10)
 static SceUID s_log_fd = -1;
@@ -142,7 +142,7 @@ static void log_open(void) {
     SceIoStat st;
     s_log_direct = sceIoGetstat(DATA_DIR "/journal_immediat.txt", &st) >= 0;
     if (s_log_direct) return;
-    SceUID th = sceKernelCreateThread("pes5_journal", log_writer, 0x10000100, 16 << 10, 0, 0, NULL);
+    SceUID th = sceKernelCreateThread("pmw2_log", log_writer, 0x10000100, 16 << 10, 0, 0, NULL);
     if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) s_log_direct = 1;
 }
 void host_os_log_write(const char *s, size_t n) {
@@ -178,7 +178,7 @@ void host_os_exit(int code) {
 
 /* ---- Démarrage ---- */
 void *host_os_alloc_guest(uint32_t size) {
-    SceUID blk = sceKernelAllocMemBlock("pes5_memoire_du_jeu", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, size, NULL);
+    SceUID blk = sceKernelAllocMemBlock("pmw2_guest_memory", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, size, NULL);
     if (blk < 0) return NULL;
     void *mem = NULL;
     sceKernelGetMemBlockBase(blk, &mem);
@@ -326,11 +326,11 @@ void host_os_thread_info(uint32_t tid, char *out, size_t size, uint64_t *cpu_us)
 int host_os_has_focus(void) { return 1; }
 int host_os_key_down(uint32_t dik) { (void)dik; return 0; }
 
-const char *host_os_exe_file(void) { return DATA_DIR "/PES5.exe"; }
+const char *host_os_exe_file(void) { return "app0:PMW2_flat.exe"; }
 const char *host_os_game_dir(void) { return DATA_DIR; }
 const char *host_os_save_dir(void) {
-    sceIoMkdir(DATA_DIR "/sauvegarde", 0777);
-    return DATA_DIR "/sauvegarde";
+    sceIoMkdir(DATA_DIR "/save", 0777);
+    return DATA_DIR "/save";
 }
 
 /* ---- Affichage : vitaGL ---- */

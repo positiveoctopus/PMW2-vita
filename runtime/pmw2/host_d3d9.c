@@ -232,6 +232,11 @@ static void d3_CreateDevice(void) {
     s_behavior = ARG(4);
     if (!s_pp[0]) s_pp[0] = SCREEN_W;
     if (!s_pp[1]) s_pp[1] = SCREEN_H;
+#ifdef __vita__
+    /* the Vita draws straight to its 960x544 screen: the game gets that back buffer (16:9, widescreen fix) */
+    s_pp[0] = SCREEN_W; s_pp[1] = SCREEN_H;
+    MEM32(pp) = SCREEN_W; MEM32(pp + 4) = SCREEN_H;
+#endif
     host_log("  CreateDevice: %ux%u %s, back buffers %u, %s, depth %s %s, interval 0x%X, behavior 0x%X",
              s_pp[0], s_pp[1], fmt_name(s_pp[2]), s_pp[3], s_pp[8] ? "windowed" : "full screen",
              s_pp[9] ? "auto" : "none", fmt_name(s_pp[10]), s_pp[13], s_behavior);

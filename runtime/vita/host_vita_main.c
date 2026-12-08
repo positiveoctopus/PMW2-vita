@@ -14,8 +14,8 @@ int main(void) {
     host_cpu_enter();
     scePowerSetArmClockFrequency(444);
     scePowerSetBusClockFrequency(222);
-    scePowerSetGpuClockFrequency(222);
-    scePowerSetGpuXbarClockFrequency(166);
+    scePowerSetGpuClockFrequency(166);           /* the clocks chosen for this port: 444 MHz CPU, 166 MHz GPU */
+    scePowerSetGpuXbarClockFrequency(111);
     host_log("Fréquences : processeur %d MHz, bus %d MHz, processeur graphique %d MHz",
              scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency());
     return host_port_main();

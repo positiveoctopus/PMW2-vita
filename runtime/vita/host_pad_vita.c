@@ -7,7 +7,7 @@
  *   - L2 / R2 : surface tactile arrière, moitié gauche / moitié droite ;
  *   - L3 / R3 : coins bas de l'écran tactile, à gauche / à droite (zones de 15 % de la
  *     largeur et 25 % de la hauteur, loin du jeu).
- * Le fichier ux0:data/pes5/tactile_arriere_off.txt (contenu sans importance) coupe la
+ * Le fichier ux0:data/pmw2/tactile_arriere_off.txt (contenu sans importance) coupe la
  * surface arrière, si elle se déclenche en tenant la console. Le journal note la première
  * utilisation de chacune de ces quatre commandes. */
 #include "host.h"
