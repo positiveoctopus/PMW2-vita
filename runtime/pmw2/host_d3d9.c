@@ -15,6 +15,7 @@
 D3DRes g_d3d_res[D3D_MAX_RES];
 D3DState g_d3d;
 D3DFrameStats g_d3d_frame;
+static uint64_t s_swap_ticks;
 static int s_gfx_ok;
 extern volatile uint32_t g_host_frames;
 
@@ -590,7 +591,8 @@ static void dv_Present(void) {
     if (s_frame_t0) { uint64_t d = now - s_frame_t0; if (d > s_frame_max) s_frame_max = d; }
     s_frame_t0 = now;
     host_d3d9_present_hook();
-    if (s_gfx_ok) { void d3d_gl_frame_check(uint32_t); d3d_gl_frame_check(g_host_frames); host_gfx_present(); }
+    if (s_gfx_ok) { void d3d_gl_frame_check(uint32_t); d3d_gl_frame_check(g_host_frames);
+                    uint64_t ts = host_os_perf_counter(); host_gfx_present(); s_swap_ticks += host_os_perf_counter() - ts; }
     if (g_host_frames == 1500) { void host_input_report(void); host_input_report(); }
     g_host_frames++;
     s_report_frames++;
@@ -610,7 +612,16 @@ static void dv_Present(void) {
           extern uint32_t g_gl_vis[4];
           host_log("    where they land: %u in view, %u outside the view, %u behind the camera; GL errors %u",
                    g_gl_vis[0], g_gl_vis[1], g_gl_vis[2], g_gl_vis[3]);
-          memset(g_gl_vis, 0, 3 * sizeof g_gl_vis[0]); }
+          memset(g_gl_vis, 0, 3 * sizeof g_gl_vis[0]);
+          /* where a frame's time goes: the game's own code, the renderer (vertex work + GL calls), the flip
+           * (vglSwapBuffers waits for the GPU, then the 30 FPS vblank wait) */
+          extern uint64_t g_gl_draw_ticks;
+          double tot = (double)(now - s_last_report), ms = 1000.0 / (double)f / s_report_frames;
+          double rd = (double)g_gl_draw_ticks, sw = (double)s_swap_ticks, game = tot - rd - sw;
+          host_log("    time per frame: game %.1f ms, renderer %.1f ms, flip/GPU wait %.1f ms [%s]",
+                   game * ms, rd * ms, sw * ms,
+                   game > rd && game > sw ? "CPU-bound: game code" : rd > sw ? "CPU-bound: renderer" : "GPU-bound or vblank wait");
+          g_gl_draw_ticks = 0; s_swap_ticks = 0; }
         s_last_report = now;
         s_report_frames = 0;
         s_frame_max = 0;

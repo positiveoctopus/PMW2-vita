@@ -7,6 +7,7 @@
  * -w..w: the projection is pre-multiplied by z' = 2z - w. */
 #include "host_d3d9.h"
 #include "host_d3d9_gl.h"
+#include "host_os.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -87,9 +88,62 @@ static uint8_t *conv_buf(size_t n) {
 #define FMT_DXT3 0x33545844u
 #define FMT_DXT5 0x35545844u
 
+/* DXT block decoding (Vita: compressed textures are decoded so vitaGL can build their mipmaps itself) */
+static uint32_t rgb565(uint32_t c) {
+    uint32_t R = (c >> 11) & 31, G = (c >> 5) & 63, B = c & 31;
+    return (R << 3 | R >> 2) | (G << 2 | G >> 4) << 8 | (B << 3 | B >> 2) << 16;
+}
+static void dxt_decode(const uint8_t *src, uint32_t w, uint32_t h, uint32_t fmt, uint32_t *dst) {
+    uint32_t bs = fmt == FMT_DXT1 ? 8u : 16u;
+    for (uint32_t by = 0; by < (h + 3) / 4; by++)
+        for (uint32_t bx = 0; bx < (w + 3) / 4; bx++, src += bs) {
+            const uint8_t *cb = src + (bs - 8);
+            uint32_t c0 = cb[0] | cb[1] << 8, c1 = cb[2] | cb[3] << 8, bits = cb[4] | cb[5] << 8 | cb[6] << 16 | (uint32_t)cb[7] << 24;
+            uint32_t pal[4], p0 = rgb565(c0), p1 = rgb565(c1);
+            pal[0] = p0 | 0xFF000000u; pal[1] = p1 | 0xFF000000u;
+            uint32_t r0 = p0 & 255, g0 = (p0 >> 8) & 255, b0 = p0 >> 16, r1 = p1 & 255, g1 = (p1 >> 8) & 255, b1 = p1 >> 16;
+            if (c0 > c1 || fmt != FMT_DXT1) {
+                pal[2] = ((2 * r0 + r1) / 3) | ((2 * g0 + g1) / 3) << 8 | ((2 * b0 + b1) / 3) << 16 | 0xFF000000u;
+                pal[3] = ((r0 + 2 * r1) / 3) | ((g0 + 2 * g1) / 3) << 8 | ((b0 + 2 * b1) / 3) << 16 | 0xFF000000u;
+            } else {
+                pal[2] = ((r0 + r1) / 2) | ((g0 + g1) / 2) << 8 | ((b0 + b1) / 2) << 16 | 0xFF000000u;
+                pal[3] = 0;                                                     /* DXT1 transparent black */
+            }
+            uint8_t a[16];
+            if (fmt == FMT_DXT3) {
+                for (int i = 0; i < 16; i++) a[i] = (uint8_t)(((src[i / 2] >> (4 * (i & 1))) & 15) * 17);
+            } else if (fmt == FMT_DXT5) {
+                uint32_t a0 = src[0], a1 = src[1], ap[8];
+                ap[0] = a0; ap[1] = a1;
+                if (a0 > a1) for (int i = 1; i < 7; i++) ap[i + 1] = ((7 - i) * a0 + i * a1) / 7;
+                else { for (int i = 1; i < 5; i++) ap[i + 1] = ((5 - i) * a0 + i * a1) / 5; ap[6] = 0; ap[7] = 255; }
+                uint64_t ab = 0;
+                for (int i = 0; i < 6; i++) ab |= (uint64_t)src[2 + i] << (8 * i);
+                for (int i = 0; i < 16; i++) a[i] = (uint8_t)ap[(ab >> (3 * i)) & 7];
+            }
+            for (uint32_t y = 0; y < 4; y++)
+                for (uint32_t x = 0; x < 4; x++) {
+                    uint32_t px = bx * 4 + x, py = by * 4 + y;
+                    if (px >= w || py >= h) continue;
+                    int i = (int)(y * 4 + x);
+                    uint32_t c = pal[(bits >> (2 * i)) & 3];
+                    if (fmt != FMT_DXT1) c = (c & 0x00FFFFFFu) | (uint32_t)a[i] << 24;
+                    dst[py * w + px] = c;
+                }
+        }
+}
+
 static void upload_level(const D3DRes *r, int target, int level, uint32_t mem) {
     uint32_t w = r->lw[level], h = r->lh[level], pitch = r->pitch[level];
     const uint8_t *src = G2H(mem);
+#ifdef __vita__
+    if (r->fmt == FMT_DXT1 || r->fmt == FMT_DXT3 || r->fmt == FMT_DXT5) {
+        uint32_t *dst = (uint32_t *)conv_buf((size_t)w * h * 4);
+        dxt_decode(src, w, h, r->fmt, dst);
+        glTexImage2D(target, level, GL_RGBA, (GLsizei)w, (GLsizei)h, 0, GL_RGBA, GL_UNSIGNED_BYTE, dst);
+        return;
+    }
+#endif
     if (r->fmt == FMT_DXT1 || r->fmt == FMT_DXT3 || r->fmt == FMT_DXT5) {
         GLenum f = r->fmt == FMT_DXT1 ? GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
                  : r->fmt == FMT_DXT3 ? GL_COMPRESSED_RGBA_S3TC_DXT3_EXT : GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
@@ -130,10 +184,17 @@ static uint64_t s_upload_bytes;
 /* Mip levels given to GL. vitaGL: only level 0. Uploading the smaller levels one by one makes vitaGL resize
  * the texture's memory with its own size rules (power-of-two, 4x4 blocks), which wrote past the allocation
  * and broke its video-memory heap (Vita crash, journal 2: reads at 0xD8D8D8DC inside the mspace code). */
-static uint32_t tex_levels(const D3DRes *r) {
+static uint32_t tex_levels(const D3DRes *r) {     /* levels uploaded */
 #ifdef __vita__
     (void)r;
     return 1;
+#else
+    return r->levels;
+#endif
+}
+static uint32_t tex_sample_levels(const D3DRes *r) {   /* levels the sampler sees (Vita: glGenerateMipmap) */
+#ifdef __vita__
+    return r->kind == RES_CUBE ? 1 : r->levels;
 #else
     return r->levels;
 #endif
@@ -153,6 +214,9 @@ static GLuint texture_for(uint32_t idx1) {
     } else {
         glBindTexture(GL_TEXTURE_2D, t->id);
         for (uint32_t l = 0; l < tex_levels(r); l++) { upload_level(r, GL_TEXTURE_2D, (int)l, r->mem[l]); s_upload_bytes += r->lsize[l]; }
+#ifdef __vita__
+        if (r->levels > 1) glGenerateMipmap(GL_TEXTURE_2D);
+#endif
 #ifdef GL_TEXTURE_MAX_LEVEL
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)tex_levels(r) - 1);
 #endif
@@ -233,6 +297,105 @@ static uint32_t s_vtx_cap;
 static uint16_t *s_idx;
 static uint32_t s_idx_cap;
 
+/* ---- Direct3D fixed-function vertex lighting, on the CPU ----
+ * The lit result goes into the vertex colour and GL draws without lighting. vitaGL's lighting differs from
+ * D3D's (materials kept with the immediate-mode vertex state, colour-material rules) and drew the game's lit
+ * models black on the Vita; computing D3D's own equation here gives the same picture on every GPU.
+ * Done in view space: P = pos * World * View, N = normal * (World * View), lights moved to view space. */
+static void mat_mul(const float *a, const float *b, float *o) {    /* o = a * b (row-vector convention) */
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 4; c++)
+            o[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c];
+}
+static inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+static inline void rgba_f(uint32_t c, float o[4]) { o[0] = (c & 255) / 255.0f; o[1] = ((c >> 8) & 255) / 255.0f; o[2] = ((c >> 16) & 255) / 255.0f; o[3] = (c >> 24) / 255.0f; }
+typedef struct { int type; float pos[3], dir[3], dif[4], spe[4], amb[4], range, falloff, a0, a1, a2, cos_th, cos_ph; } LightV;
+static void light_vertices(GV *v, uint32_t n, int has_c0, int has_c1) {
+    const uint32_t *rs = g_d3d.rs;
+    float WV[16];
+    mat_mul(g_d3d.xf[256], g_d3d.xf[2], WV);
+    const float *V = g_d3d.xf[2];
+    LightV L[8];
+    int nl = 0;
+    for (int i = 0; i < 8; i++) {
+        if (!g_d3d.light_on[i]) continue;
+        const float *l = (const float *)g_d3d.light[i];
+        LightV *o = &L[nl++];
+        o->type = (int)g_d3d.light[i][0];
+        memcpy(o->dif, l + 1, 16); memcpy(o->spe, l + 5, 16); memcpy(o->amb, l + 9, 16);
+        for (int k = 0; k < 3; k++) {
+            o->pos[k] = l[13] * V[k] + l[14] * V[4 + k] + l[15] * V[8 + k] + V[12 + k];
+            o->dir[k] = l[16] * V[k] + l[17] * V[4 + k] + l[18] * V[8 + k];
+        }
+        float dl = sqrtf(o->dir[0] * o->dir[0] + o->dir[1] * o->dir[1] + o->dir[2] * o->dir[2]);
+        if (dl > 0) for (int k = 0; k < 3; k++) o->dir[k] /= dl;
+        o->range = l[19]; o->falloff = l[20]; o->a0 = l[21]; o->a1 = l[22]; o->a2 = l[23];
+        o->cos_th = cosf(l[24] * 0.5f); o->cos_ph = cosf(l[25] * 0.5f);
+    }
+    const float *m = g_d3d.material;                 /* Diffuse, Ambient, Specular, Emissive, Power */
+    float gamb[4]; rgba_f(argb_to_rgba(rs[139]), gamb);
+    int cv = rs[141] != 0, spec_on = rs[29] != 0;
+    uint32_t src_d = rs[145], src_s = rs[146], src_a = rs[147], src_e = rs[148];
+    for (uint32_t i = 0; i < n; i++) {
+        GV *g = &v[i];
+        float c0[4] = {1, 1, 1, 1}, c1[4] = {0, 0, 0, 0};
+        if (has_c0) rgba_f(g->c0, c0);
+        if (has_c1) rgba_f(g->c1, c1);
+#define MSRC(src, def) ((cv && (src) == 1 && has_c0) ? c0 : (cv && (src) == 2 && has_c1) ? c1 : (def))
+        const float *md = MSRC(src_d, m), *ma = MSRC(src_a, m + 4), *ms = MSRC(src_s, m + 8), *me = MSRC(src_e, m + 12);
+#undef MSRC
+        float P[3], N[3];
+        for (int k = 0; k < 3; k++) {
+            P[k] = g->pos[0] * WV[k] + g->pos[1] * WV[4 + k] + g->pos[2] * WV[8 + k] + WV[12 + k];
+            N[k] = g->nrm[0] * WV[k] + g->nrm[1] * WV[4 + k] + g->nrm[2] * WV[8 + k];
+        }
+        float nl2 = N[0] * N[0] + N[1] * N[1] + N[2] * N[2];
+        if (nl2 > 0) { float r = 1.0f / sqrtf(nl2); N[0] *= r; N[1] *= r; N[2] *= r; }
+        float amb[3] = {gamb[0], gamb[1], gamb[2]}, dif[3] = {0, 0, 0}, spe[3] = {0, 0, 0};
+        for (int j = 0; j < nl; j++) {
+            const LightV *l = &L[j];
+            float Ld[3], att = 1.0f;
+            if (l->type == 3) { Ld[0] = -l->dir[0]; Ld[1] = -l->dir[1]; Ld[2] = -l->dir[2]; }
+            else {
+                for (int k = 0; k < 3; k++) Ld[k] = l->pos[k] - P[k];
+                float d = sqrtf(Ld[0] * Ld[0] + Ld[1] * Ld[1] + Ld[2] * Ld[2]);
+                if (d > l->range) continue;
+                if (d > 0) { Ld[0] /= d; Ld[1] /= d; Ld[2] /= d; }
+                float den = l->a0 + l->a1 * d + l->a2 * d * d;
+                att = den > 0 ? 1.0f / den : 1.0f;
+                if (l->type == 2) {
+                    float rho = -(Ld[0] * l->dir[0] + Ld[1] * l->dir[1] + Ld[2] * l->dir[2]);
+                    if (rho <= l->cos_ph) continue;
+                    if (rho < l->cos_th) {
+                        float t = (rho - l->cos_ph) / (l->cos_th - l->cos_ph);
+                        att *= l->falloff == 1.0f ? t : powf(t, l->falloff);
+                    }
+                }
+            }
+            for (int k = 0; k < 3; k++) amb[k] += l->amb[k] * att;
+            float nd = N[0] * Ld[0] + N[1] * Ld[1] + N[2] * Ld[2];
+            if (nd <= 0) continue;
+            for (int k = 0; k < 3; k++) dif[k] += l->dif[k] * nd * att;
+            if (spec_on) {
+                float E[3] = {-P[0], -P[1], -P[2]};
+                float el = sqrtf(E[0] * E[0] + E[1] * E[1] + E[2] * E[2]);
+                if (el > 0) { E[0] /= el; E[1] /= el; E[2] /= el; }
+                float H[3] = {Ld[0] + E[0], Ld[1] + E[1], Ld[2] + E[2]};
+                float hl = sqrtf(H[0] * H[0] + H[1] * H[1] + H[2] * H[2]);
+                float nh = hl > 0 ? (N[0] * H[0] + N[1] * H[1] + N[2] * H[2]) / hl : 0;
+                if (nh > 0) { float sp = powf(nh, m[16]) * att; for (int k = 0; k < 3; k++) spe[k] += l->spe[k] * sp; }
+            }
+        }
+        uint32_t out = 0;
+        for (int k = 0; k < 3; k++) {
+            float c = me[k] + ma[k] * amb[k] + md[k] * dif[k] + (spec_on ? ms[k] * spe[k] : 0.0f);
+            out |= (uint32_t)(clamp01(c) * 255.0f + 0.5f) << (8 * k);
+        }
+        out |= (uint32_t)(clamp01(md[3]) * 255.0f + 0.5f) << 24;
+        g->c0 = out;
+    }
+}
+
 /* ---- state ---- */
 static const GLenum k_cmp[9] = {GL_ALWAYS, GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS};
 static GLenum blend_factor(uint32_t b) {
@@ -309,6 +472,11 @@ static void apply_sampler(int s, GLenum target, uint32_t levels) {
     glTexParameteri(target, GL_TEXTURE_MIN_FILTER, mf);
 }
 
+#ifdef __vita__
+#define CUBE_ENABLE(f) ((void)0)                         /* vitaGL: glEnable/glDisable(GL_TEXTURE_CUBE_MAP) is GL_INVALID_ENUM */
+#else
+#define CUBE_ENABLE(f) f(GL_TEXTURE_CUBE_MAP)
+#endif
 static int s_stage_tc[2];
 static int apply_stages(void) {
     float tf[4];
@@ -316,13 +484,17 @@ static int apply_stages(void) {
     int n = 0;
     for (int s = 0; s < 2; s++) {
         glActiveTexture(GL_TEXTURE0 + s);
-        if (g_d3d.tss[s][1] <= 1 || (s > 0 && n < s)) { glDisable(GL_TEXTURE_2D); glDisable(GL_TEXTURE_CUBE_MAP); continue; }
+        if (g_d3d.tss[s][1] <= 1 || (s > 0 && n < s)) { glDisable(GL_TEXTURE_2D); CUBE_ENABLE(glDisable); continue; }
         GLuint id = texture_for(g_d3d.tex[s]);
         int cube = id && g_d3d_res[g_d3d.tex[s] - 1].kind == RES_CUBE;
+#ifdef __vita__
+        glEnable(GL_TEXTURE_2D);                         /* vitaGL: one enable per unit, the binding picks 2D/cube */
+#else
         glEnable(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D);
         glDisable(cube ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP);
+#endif
         glBindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, id);
-        if (id) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_levels(&g_d3d_res[g_d3d.tex[s] - 1]));
+        if (id) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&g_d3d_res[g_d3d.tex[s] - 1]));
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
         glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, tf);
         setup_combine(s, 0);
@@ -508,8 +680,17 @@ static GLenum prim_mode(uint32_t type, uint32_t count, uint32_t *nverts) {
 }
 
 /* vbase: guest address of vertex 0 of stream 0 (and stride), for UP draws; otherwise the stream bindings */
+static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
+                      uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt);
+uint64_t g_gl_draw_ticks;   /* time spent in the renderer (host_os_perf_counter ticks), read by Present's report */
 void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
+    uint64_t t0 = host_os_perf_counter();
+    draw_impl(type, base_vertex, min_index, num_vertices, start, prims, indexed, up_vdata, up_stride, up_idata, up_ifmt);
+    g_gl_draw_ticks += host_os_perf_counter() - t0;
+}
+static void draw_impl(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
+                      uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
     if (s_skip_rt) { g_gl_dbg[1]++; return; }
     Layout L;
@@ -542,11 +723,17 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
         if (L.rhw || a->type < 3) o->pos[3] = 1.0f;
         if (L.a[A_NORMAL].present) { float n[4]; a = &L.a[A_NORMAL]; read_attr(G2H(sbase[a->stream] + vi * sstride[a->stream] + a->offset), a->type, n); memcpy(o->nrm, n, 12); }
         o->c0 = L.a[A_COLOR0].present ? read_color(G2H(sbase[L.a[A_COLOR0].stream] + vi * sstride[L.a[A_COLOR0].stream] + L.a[A_COLOR0].offset), L.a[A_COLOR0].type) : 0xFFFFFFFFu;
+        if (L.a[A_COLOR1].present) o->c1 = read_color(G2H(sbase[L.a[A_COLOR1].stream] + vi * sstride[L.a[A_COLOR1].stream] + L.a[A_COLOR1].offset), L.a[A_COLOR1].type);
         memset(o->tex, 0, sizeof o->tex);
     }
     int lit = !L.rhw && g_d3d.rs[137] && L.a[A_NORMAL].present;
     clip_check((const float (*)[4])s_vtx[0].pos, sizeof(GV), count, L.rhw);
-    g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[5] += lit; g_gl_dbg[6] += g_d3d.decl != 0; g_gl_dbg[7] += indexed;
+    g_gl_dbg[5] += lit;
+    if (lit) {                                      /* D3D lighting on the CPU, drawn unlit (light_vertices) */
+        light_vertices(s_vtx, count, L.a[A_COLOR0].present, L.a[A_COLOR1].present);
+        lit = 0;
+    }
+    g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[6] += g_d3d.decl != 0; g_gl_dbg[7] += indexed;
     apply_viewport();
     apply_state(lit, L.a[A_COLOR0].present);
     apply_stages();

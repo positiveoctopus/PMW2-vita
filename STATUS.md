@@ -14,6 +14,11 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   memoria della texture con regole proprie e scrive oltre). Su Vita ora si carica solo il livello 0.
 - Prova 3: crash al primo .ogg nel decoder nativo (dump: r9=0, r10=2 alla chiamata di fread 0x621599).
   libvorbis usa r9/r10, riservati al codice tradotto; i rappelli verso il gioco ora li ripristinano.
+- Prova 4: arriva al menu e nel livello. 8-9 fps nel menu, ~4 fps nel livello (CPU-bound); suoni in 36 s.
+  Modelli illuminati neri (luci di vitaGL), moiré sulle texture lontane (niente mipmap), immagine più scura.
+  Correzioni: illuminazione D3D calcolata sulla CPU (stessa immagine su PC: colore medio menu 43,53,43 contro
+  44,54,43); su Vita DXT decodificate in RGBA + glGenerateMipmap; niente glEnable(GL_TEXTURE_CUBE_MAP) su vitaGL;
+  il journal divide il tempo per fotogramma in gioco / renderer / attesa GPU.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
