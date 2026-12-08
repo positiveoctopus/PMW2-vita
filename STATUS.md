@@ -12,6 +12,8 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   Poi crash (psp2dmp): lettura a 0xD8D8D8DC nel codice mspace di SceLibKernel, sullo heap CDRAM di vitaGL
   (0x62000000) corrotto. Causa probabile: caricamento dei livelli mip uno per uno (vitaGL ridimensiona la
   memoria della texture con regole proprie e scrive oltre). Su Vita ora si carica solo il livello 0.
+- Prova 3: crash al primo .ogg nel decoder nativo (dump: r9=0, r10=2 alla chiamata di fread 0x621599).
+  libvorbis usa r9/r10, riservati al codice tradotto; i rappelli verso il gioco ora li ripristinano.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del

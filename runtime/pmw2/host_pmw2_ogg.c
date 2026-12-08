@@ -35,7 +35,23 @@ typedef struct {
     uint32_t iobuf;            /* guest buffer the game's fread writes into */
     uint32_t info;             /* guest copy of vorbis_info */
     OggVorbis_File ov;
+#ifdef HOST_CPU_IN_REG
+    char *cpu, *mem;           /* the game thread's r10/r9, for the read callbacks */
+#endif
 } Ov;
+
+/* Vita: translated code keeps r10 (x86 registers) and r9 (game memory) reserved, but libvorbis is ordinary
+ * code and uses them while it runs. A callback from libvorbis into the game (fread...) must put the game's
+ * values back for the call, then hand libvorbis its own values again (they are callee-saved for it). */
+#ifdef HOST_CPU_IN_REG
+#define GUEST_REGS_SAVE(o) do { (o)->cpu = recomp_cpu_base; (o)->mem = recomp_mem_base; } while (0)
+#define GUEST_CALL(o, expr) ({ char *lc_ = recomp_cpu_base, *lm_ = recomp_mem_base; \
+        recomp_cpu_base = (o)->cpu; recomp_mem_base = (o)->mem; uint32_t r_ = (expr); \
+        recomp_cpu_base = lc_; recomp_mem_base = lm_; r_; })
+#else
+#define GUEST_REGS_SAVE(o) do { } while (0)
+#define GUEST_CALL(o, expr) (expr)
+#endif
 static Ov s_ov[MAX_OV];
 static uint64_t host_time_us(void) { return host_os_perf_counter() * 1000000u / host_os_perf_frequency(); }
 static uint64_t s_us, s_bytes;
@@ -53,9 +69,9 @@ static size_t cb_read(void *ptr, size_t size, size_t n, void *ds) {
     while (done < want) {
         uint32_t chunk = want - done > IOBUF ? IOBUF : (uint32_t)(want - done);
         uint32_t a[4] = {o->iobuf, 1u, chunk, o->file};
-        uint32_t got = host_call_guest_cdecl(G_FREAD, 4, a);
+        uint32_t got = GUEST_CALL(o, host_call_guest_cdecl(G_FREAD, 4, a));
         if (got > chunk) got = 0;
-        memcpy((uint8_t *)ptr + done, G2H(o->iobuf), got);
+        memcpy((uint8_t *)ptr + done, (const uint8_t *)G2H(o->iobuf), got);
         done += got;
         if (got < chunk) break;
     }
@@ -64,12 +80,12 @@ static size_t cb_read(void *ptr, size_t size, size_t n, void *ds) {
 static int cb_seek(void *ds, ogg_int64_t off, int whence) {
     Ov *o = ds;
     uint32_t a[4] = {o->file, (uint32_t)(uint64_t)off, (uint32_t)((uint64_t)off >> 32), (uint32_t)whence};
-    return (int)host_call_guest_cdecl(G_FSEEK, 4, a);
+    return (int)GUEST_CALL(o, host_call_guest_cdecl(G_FSEEK, 4, a));
 }
 static long cb_tell(void *ds) {
     Ov *o = ds;
     uint32_t a[1] = {o->file};
-    return (long)(int32_t)host_call_guest_cdecl(G_FTELL, 1, a);
+    return (long)(int32_t)GUEST_CALL(o, host_call_guest_cdecl(G_FTELL, 1, a));
 }
 
 /* ov_open(FILE *f, OggVorbis_File *vf, char *initial, long ibytes) */
@@ -86,6 +102,7 @@ void sub_00569CF0(void) {
     if (!o->info) o->info = host_alloc(32, 1);
     uint64_t t0 = host_time_us();
     ov_callbacks cb = {cb_read, cb_seek, NULL, cb_tell};
+    GUEST_REGS_SAVE(o);
     int r = ov_open_callbacks(o, &o->ov, initial ? (const char *)G2H(initial) : NULL, (long)ibytes, cb);
     s_us += host_time_us() - t0;
     if (r < 0) {
@@ -117,6 +134,7 @@ void sub_0056B420(void) {
     if (!o) { CDECL_RET((uint32_t)OV_EINVAL); return; }
     uint64_t t0 = host_time_us();
     int bs = 0;
+    GUEST_REGS_SAVE(o);
     long r = ov_read(&o->ov, (char *)G2H(buf), (int)len, (int)ARG(3), (int)ARG(4), (int)ARG(5), &bs);
     s_us += host_time_us() - t0;
     if (r > 0) s_bytes += (uint64_t)r;
@@ -128,6 +146,7 @@ void sub_0056B420(void) {
 void sub_0056AA80(void) {
     Ov *o = find(ARG(0));
     ogg_int64_t pos = (ogg_int64_t)((uint64_t)ARG(1) | (uint64_t)ARG(2) << 32);
+    if (o) GUEST_REGS_SAVE(o);
     CDECL_RET(o ? (uint32_t)ov_pcm_seek(&o->ov, pos) : (uint32_t)OV_EINVAL);
 }
 
