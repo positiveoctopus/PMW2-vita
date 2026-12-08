@@ -63,6 +63,7 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   - test 13 (dump: `realloc` returned NULL in `arena_reserve`): while loading, the game draws for seconds without
     a flip and the command list grew until memory ran out -> past 8 MB the list is handed over mid-frame
     (`maybe_flush`/`handoff`); checked on PC with a 64 KB threshold.
+    A second, complete dump of test 13 shows the same fault (same code offset +0x8c32, r0 = 0 after `_realloc_r`).
 - Test 14 (VPK with the fix above) sent, not yet reported. If it still fails, the file `ux0:data/pmw2/nothread`
   puts the renderer back on the game thread (one core), to tell threading bugs from others.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
