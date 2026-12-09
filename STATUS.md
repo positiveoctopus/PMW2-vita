@@ -81,6 +81,10 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
+- Illuminazione CPU ottimizzata: preparazione dei materiali e delle luci in base ai dati effettivamente
+  usati, con riuso del vettore di vista tra luci speculari. Output identico bit per bit su 524.288 vertici
+  sintetici e tempo della funzione ridotto del 5,5–7,1% nei tre casi misurati sul PC x86-64.
+  Il guadagno sul tempo del fotogramma Vita rimane da misurare.
 - Build di profilazione opzionale (`PROFILE=1`): produce nel journal ogni 5 secondi le 12 funzioni
   più campionate mentre il thread di gioco risulta in esecuzione. Il rapporto indica l'intervallo
   di fotogrammi e quanti campioni sono stati scartati. Compilazione ARM, collegamento del campionatore,

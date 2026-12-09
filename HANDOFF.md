@@ -108,6 +108,15 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   Sampler output and overhead still need the manual Vita run.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
+- CPU vertex lighting pass: select material color sources once per draw, unpack only colors
+  the material reads, prepare the light fields used by each light type, and reuse the eye
+  vector across specular lights. Offline, all 524,288 synthetic vertex outputs matched the
+  previous code bit for bit. Three x86-64 kernel benchmarks were 5.5–7.1% faster. Vita frame
+  time remains to be measured with the same Forest 1A route.
+- UG1VITA is a comparison port for the next steps: it uses precompiled GXP vertex shaders
+  for lighting and skinning, plus optional compiler PGO and native overrides. Study the
+  technique while retaining PMW2's own D3D9 material and light rules.
+  [UG1VITA source at 5536734](https://github.com/NDRWhun/UG1VITA/tree/5536734)
 - Performance plan after Test 16:
   1. Profile the game thread in the playable part of Forest 1A, then use per-function measurements
      to select the first native optimization. Its median frame time exceeds 33.3 ms even when

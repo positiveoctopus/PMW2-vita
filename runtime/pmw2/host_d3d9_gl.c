@@ -429,36 +429,48 @@ static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_
         LightV *o = &L[nl++];
         o->type = (int)R->light[i][0];
         memcpy(o->dif, l + 1, 16); memcpy(o->spe, l + 5, 16); memcpy(o->amb, l + 9, 16);
-        for (int k = 0; k < 3; k++) {
-            o->pos[k] = l[13] * V[k] + l[14] * V[4 + k] + l[15] * V[8 + k] + V[12 + k];
-            o->dir[k] = l[16] * V[k] + l[17] * V[4 + k] + l[18] * V[8 + k];
+        if (o->type != 3) {
+            for (int k = 0; k < 3; k++)
+                o->pos[k] = l[13] * V[k] + l[14] * V[4 + k] + l[15] * V[8 + k] + V[12 + k];
+            o->range = l[19]; o->a0 = l[21]; o->a1 = l[22]; o->a2 = l[23];
         }
-        float dl = sqrtf(o->dir[0] * o->dir[0] + o->dir[1] * o->dir[1] + o->dir[2] * o->dir[2]);
-        if (dl > 0) for (int k = 0; k < 3; k++) o->dir[k] /= dl;
-        o->range = l[19]; o->falloff = l[20]; o->a0 = l[21]; o->a1 = l[22]; o->a2 = l[23];
-        o->cos_th = cosf(l[24] * 0.5f); o->cos_ph = cosf(l[25] * 0.5f);
+        if (o->type == 2 || o->type == 3) {
+            for (int k = 0; k < 3; k++)
+                o->dir[k] = l[16] * V[k] + l[17] * V[4 + k] + l[18] * V[8 + k];
+            float dl = sqrtf(o->dir[0] * o->dir[0] + o->dir[1] * o->dir[1] + o->dir[2] * o->dir[2]);
+            if (dl > 0) for (int k = 0; k < 3; k++) o->dir[k] /= dl;
+        }
+        if (o->type == 2) {
+            o->falloff = l[20];
+            o->cos_th = cosf(l[24] * 0.5f); o->cos_ph = cosf(l[25] * 0.5f);
+        }
     }
     const float *m = R->material;                 /* Diffuse, Ambient, Specular, Emissive, Power */
     float gamb[4]; rgba_f(argb_to_rgba(rs[139]), gamb);
     int cv = rs[141] != 0, spec_on = rs[29] != 0;
-    uint32_t src_d = rs[145], src_s = rs[146], src_a = rs[147], src_e = rs[148];
+    /* Material sources are fixed for the draw. Unpack only colors the material reads. */
+    float c0[4], c1[4];
+#define MSRC(src, def) ((cv && (src) == 1 && has_c0) ? c0 : (cv && (src) == 2 && has_c1) ? c1 : (def))
+    const float *md = MSRC(rs[145], m), *ma = MSRC(rs[147], m + 4);
+    const float *ms = spec_on ? MSRC(rs[146], m + 8) : m + 8, *me = MSRC(rs[148], m + 12);
+#undef MSRC
+    int use_c0 = md == c0 || ma == c0 || ms == c0 || me == c0;
+    int use_c1 = md == c1 || ma == c1 || ms == c1 || me == c1;
     int need_p = spec_on;                            /* view-space position: point/spot lights and specular only */
     for (int j = 0; j < nl; j++) if (L[j].type != 3) need_p = 1;
     for (uint32_t i = 0; i < n; i++) {
         CV *g = &v[i];
         const float *gn = &nrm[3 * i];
-        float c0[4] = {1, 1, 1, 1}, c1[4] = {0, 0, 0, 0};
-        if (has_c0) rgba_f(g->c0, c0);
-        if (has_c1) rgba_f(c1a[i], c1);
-#define MSRC(src, def) ((cv && (src) == 1 && has_c0) ? c0 : (cv && (src) == 2 && has_c1) ? c1 : (def))
-        const float *md = MSRC(src_d, m), *ma = MSRC(src_a, m + 4), *ms = MSRC(src_s, m + 8), *me = MSRC(src_e, m + 12);
-#undef MSRC
+        if (use_c0) rgba_f(g->c0, c0);
+        if (use_c1) rgba_f(c1a[i], c1);
         float P[3] = {0, 0, 0}, N[3];
         for (int k = 0; k < 3; k++) N[k] = gn[0] * WV[k] + gn[1] * WV[4 + k] + gn[2] * WV[8 + k];
         if (need_p) for (int k = 0; k < 3; k++) P[k] = g->pos[0] * WV[k] + g->pos[1] * WV[4 + k] + g->pos[2] * WV[8 + k] + WV[12 + k];
         float nl2 = N[0] * N[0] + N[1] * N[1] + N[2] * N[2];
         if (nl2 > 0) { float r = 1.0f / sqrtf(nl2); N[0] *= r; N[1] *= r; N[2] *= r; }
         float amb[3] = {gamb[0], gamb[1], gamb[2]}, dif[3] = {0, 0, 0}, spe[3] = {0, 0, 0};
+        float E[3];
+        int eye_ready = 0;
         for (int j = 0; j < nl; j++) {
             const LightV *l = &L[j];
             float Ld[3], att = 1.0f;
@@ -484,9 +496,12 @@ static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_
             if (nd <= 0) continue;
             for (int k = 0; k < 3; k++) dif[k] += l->dif[k] * nd * att;
             if (spec_on) {
-                float E[3] = {-P[0], -P[1], -P[2]};
-                float el = sqrtf(E[0] * E[0] + E[1] * E[1] + E[2] * E[2]);
-                if (el > 0) { E[0] /= el; E[1] /= el; E[2] /= el; }
+                if (!eye_ready) {
+                    E[0] = -P[0]; E[1] = -P[1]; E[2] = -P[2];
+                    float el = sqrtf(E[0] * E[0] + E[1] * E[1] + E[2] * E[2]);
+                    if (el > 0) { E[0] /= el; E[1] /= el; E[2] /= el; }
+                    eye_ready = 1;
+                }
                 float H[3] = {Ld[0] + E[0], Ld[1] + E[1], Ld[2] + E[2]};
                 float hl = sqrtf(H[0] * H[0] + H[1] * H[1] + H[2] * H[2]);
                 float nh = hl > 0 ? (N[0] * H[0] + N[1] * H[1] + N[2] * H[2]) / hl : 0;
