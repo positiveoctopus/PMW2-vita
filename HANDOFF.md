@@ -334,3 +334,10 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   the new loading rewrite. Collect the journal during gameplay in Forest 1A.
   Use the normal VPK for FPS comparisons because function marking and sampling
   add overhead.
+- Two Linux runs in reversed order reached Forest 1 with zero GL errors.
+  Matching the 43-read, 94,208-byte gap, the baseline and candidate times
+  were 3,268.5 to 2,953.0 ms and 3,329.1 to 3,206.6 ms. These are Linux results
+  for one transition phase. The ARM archive, title ID and flat image passed.
+  Private package `PMW2-renderer-loading-opt.vpk`, SHA-256
+  `6fb1fdf59e095106e11747ad1778543bb1bca7d265aa0892178fd1ba06275db6`.
+  Verified the HTTP body. Retain the renderer-only candidate and stable rollback.
