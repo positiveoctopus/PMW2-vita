@@ -174,6 +174,10 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   buffers, dynamic instruction counts dropped from 2,472 to 1,756 and 609 to 373 at x87 single
   precision, and from 1,416 to 728 and 326 to 107 at x87 double precision. These counts are for
   the two functions in isolation. The Vita target still requires frame timings on Forest 1A.
+  The combined GPU-native/x87 ARM candidate linked and passed VPK integrity, title ID and flat
+  image checks. Private package `PMW2-gpu-native-x87.vpk`, SHA-256
+  `15aa3624fda3aeaef5752bcf265cdfb87774a1e65549743728d695c9bfaa44bd`. The pre-x87 GPU candidate
+  and owner-tested Test 16 rollback were verified and retained separately.
 - Performance plan after Test 16:
   1. Profile the game thread in the playable part of Forest 1A, then use per-function measurements
      to select the first native optimization. Its median frame time exceeds 33.3 ms even when
