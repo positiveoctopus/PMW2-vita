@@ -81,6 +81,11 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
+- Candidato `GPU_VERTICES=1`: illuminazione e trasformazione dei vertici nello shader vitaGL
+  per i disegni compatibili con zero o uno stadio texture 2D. Il journal conta disegni e vertici
+  inviati al percorso GPU. Mesa ha verificato 384 combinazioni di illuminazione entro un byte
+  RGBA rispetto al codice C, più texture, nebbia e test alfa su scene sintetiche. Verificati
+  collegamento ARM e VPK. Copertura, fps, RAM e VMEM da misurare su Vita.
 - Adattata da UG1VITA la moltiplicazione delle matrici con NEON, attiva con modalità
   floating point compatibile. Lo scarto fuori schermo e l'illuminazione riusano la
   stessa matrice mondo-vista. Verificati output identici per 2.496 prodotti in

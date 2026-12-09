@@ -3,6 +3,7 @@
 # Needs: VitaSDK ($VITASDK/bin in PATH), vitaGL; the translated code (work/c/recompiled.c, see README).
 #   runtime/vita/build_vita.sh                  # runtime + link + .vpk
 #   PROFILE=1 runtime/vita/build_vita.sh        # sampling build in work/vita-profile
+#   GPU_VERTICES=1 runtime/vita/build_vita.sh   # candidate vertex shader build
 #   REBUILD_GUEST=1 runtime/vita/build_vita.sh  # also recompiles the game code (~10 min on 4 cores)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -23,6 +24,9 @@ mkdir -p "$OBJ" "$VINC"
 CFLAGS="-O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -fwrapv -fno-strict-aliasing $PROFILE_CFLAGS -include $VINC/recomp_cpu_reg.h"
 GUESTFLAGS="-fstrict-aliasing -include $VINC/guest_attrs.h -include work/gen/missing_decls.h -w"
 RTFLAGS="-Wall -Wno-unused-function -Wno-format -Wno-unused-variable"
+if [ "${GPU_VERTICES:-0}" = "1" ]; then
+  RTFLAGS="$RTFLAGS -DPMW2_GPU_VERTICES"
+fi
 INC="-I $VINC -I runtime/common -I runtime/port -I runtime/pmw2 -I runtime/vita -I tools/research/xboxrecomp/templates/runtime"
 python3 -I runtime/vita/gen_recomp_cpu.py tools/research/xboxrecomp/templates/runtime/recomp_types.h $VINC
 python3 -I tools/pmw2/gen_patch_imports.py work/PMW2_flat.exe.imports.json work/gen/patch_imports.c
@@ -54,7 +58,7 @@ RT="runtime/common/host_runtime.c runtime/common/host_heap.c runtime/common/host
     runtime/port/host_port_main.c runtime/port/host_port_imports.c runtime/port/host_port_kernel32.c
     runtime/port/host_port_files.c runtime/port/host_port_user32.c runtime/port/host_port_system.c
     runtime/port/host_port_dinput8.c runtime/port/host_port_net.c
-    runtime/pmw2/host_pmw2.c runtime/pmw2/host_pmw2_input.c runtime/pmw2/host_d3d9.c runtime/pmw2/gen_d3d9_stubs.c runtime/pmw2/host_d3d9_gl.c runtime/pmw2/host_pmw2_ogg.c
+    runtime/pmw2/host_pmw2.c runtime/pmw2/host_pmw2_input.c runtime/pmw2/host_d3d9.c runtime/pmw2/gen_d3d9_stubs.c runtime/pmw2/host_d3d9_gl.c runtime/pmw2/host_d3d9_gpu_vertices.c runtime/pmw2/host_pmw2_ogg.c
     runtime/vita/host_os_vita.c runtime/vita/host_pad_vita.c runtime/vita/host_vita_main.c
     runtime/vita/host_emutls_vita.c runtime/vita/host_audio_vita.c runtime/vita/host_gfx_vita.c runtime/vita/host_profile_vita.c
     work/gen/patch_imports.c"

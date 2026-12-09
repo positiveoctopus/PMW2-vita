@@ -133,12 +133,23 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   image and title ID as Test 16. Test 17 SHA-256:
   `50bce426af06ac359bd75d8bbd073429cf796cfee7ac29d0ad12055fa6e10e99`.
   Test 16 remains the private rollback VPK. Test 17 hardware checks are pending.
+- GPU vertex lighting candidate (`GPU_VERTICES=1 bash runtime/vita/build_vita.sh`):
+  a custom vitaGL vertex shader transforms positions and normals and lights compatible draws.
+  Covers material/color sources, directional/point/spot lights, and zero/one 2D texture stage
+  with select/modulate operations. Other combinations use the original path. No extra pass.
+  Shader compilation/link failure or scratch allocation failure also selects the CPU path.
+  An empty `ux0:data/pmw2/cpu_vertices` selects CPU lighting for comparison in the same VPK
+  after restarting the app. The journal reports GPU-lit draws and vertices and CPU-lit draws.
+  Mesa rendered the embedded shader pair and agreed with the C lighting within one RGBA byte
+  in 384 combinations. ARM link and VPK integrity verified. Vita shader compilation, coverage,
+  visuals, timing and peak memory are pending manual verification.
+  Candidate VPK SHA-256: `6e5c89c13e849002060ef1bf845f5e426f61fc68c225ddeaf702a59f83f5d2fe`. Test 16 and Test 17 packages retained.
 - Performance plan after Test 16:
   1. Profile the game thread in the playable part of Forest 1A, then use per-function measurements
      to select the first native optimization. Its median frame time exceeds 33.3 ms even when
      it spends effectively no time waiting for the renderer.
-  2. Compare D3D fixed-function lighting and vertex transforms in a custom vitaGL vertex shader
-     with the current CPU path. Compare frame times and rendering on the same route.
+  2. Compare the GPU vertex-lighting candidate with the CPU path on the same Forest 1A route.
+     Log GPU coverage, GPU/CPU frame times, rendering and peak memory.
   3. If vertex conversion still dominates the renderer, measure spreading it across the remaining cores.
   4. Evaluate translator/compiler tuning against the same baseline.
   Address reproducible blockers after checking the optimization, as requested by the owner.

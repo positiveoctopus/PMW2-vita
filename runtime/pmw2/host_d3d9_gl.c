@@ -8,6 +8,7 @@
 #include "host_d3d9.h"
 #include "host_d3d9_gl.h"
 #include "host_os.h"
+#include "host_d3d9_gpu_vertices.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -440,12 +441,8 @@ static void mat_mul(const float *a, const float *b, float *out) {
 }
 static inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static inline void rgba_f(uint32_t c, float o[4]) { o[0] = (c & 255) / 255.0f; o[1] = ((c >> 8) & 255) / 255.0f; o[2] = ((c >> 16) & 255) / 255.0f; o[3] = (c >> 24) / 255.0f; }
-typedef struct { int type; float pos[3], dir[3], dif[4], spe[4], amb[4], range, falloff, a0, a1, a2, cos_th, cos_ph; } LightV;
-static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_t n,
-                           int has_c0, int has_c1, const float *WV) {
-    const uint32_t *rs = R->rs;
+static int prepare_view_lights(LightV L[8]) {
     const float *V = R->view;
-    LightV L[8];
     int nl = 0;
     for (int i = 0; i < 8; i++) {
         if (!R->light_on[i]) continue;
@@ -469,6 +466,14 @@ static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_
             o->cos_th = cosf(l[24] * 0.5f); o->cos_ph = cosf(l[25] * 0.5f);
         }
     }
+    return nl;
+}
+
+static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_t n,
+                           int has_c0, int has_c1, const float *WV) {
+    const uint32_t *rs = R->rs;
+    LightV L[8];
+    int nl = prepare_view_lights(L);
     const float *m = R->material;                 /* Diffuse, Ambient, Specular, Emissive, Power */
     float gamb[4]; rgba_f(argb_to_rgba(rs[139]), gamb);
     int cv = rs[141] != 0, spec_on = rs[29] != 0;
@@ -899,6 +904,9 @@ static void conv_tex(CV *o, int t, const uint8_t *src, uint32_t stride, uint32_t
 }
 #ifdef __vita__
 static GLuint s_scratch_vbo, s_scratch_ibo;
+#ifdef PMW2_GPU_VERTICES
+uint32_t g_gpu_lit_draws, g_gpu_lit_vertices, g_cpu_lit_draws;
+#endif
 #endif
 typedef struct { uint32_t type, size; } CmdHdr;
 enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX };
@@ -957,16 +965,45 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     }
     g_gl_dbg[5] += lit;
     int lit_draw = lit;
-    if (lit) {                                      /* D3D lighting on the CPU, drawn unlit (light_vertices) */
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+    GpuVertexCombine gpu_combine;
+    uint8_t *gpu_data = NULL;
+    int has_c1 = L.a[A_COLOR1].present;
+    unsigned normal_offset = sizeof(CV) * count;
+    unsigned color1_offset = has_c1 ? normal_offset + 12u * count : 0;
+    if (lit && (R->tss[0][1] <= 1 || R->tss[1][1] <= 1) &&
+        (R->tss[0][1] <= 1 || !texture_for(R->tex[0]) || s_tex[R->tex[0] - 1].kind != RES_CUBE) &&
+        d3d_gpu_combine(&gpu_combine, R->tss[0], R->rs[60]) && d3d_gpu_vertices_ready()) {
+        gpu_data = vglAllocFromScratch(normal_offset + (has_c1 ? 16u : 12u) * count);
+    }
+#endif
+    if (lit) {
+        float *normals = s_nrm;
+        uint32_t *color1 = s_c1;
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+        if (gpu_data) {
+            normals = (float *)(gpu_data + normal_offset);
+            if (has_c1) color1 = (uint32_t *)(gpu_data + color1_offset);
+        }
+#endif
         a = &L.a[A_NORMAL];
         const uint8_t *src = SRC(a);
         for (uint32_t i = 0; i < count; i++, src += sstride[a->stream]) {
-            if (a->type == 2) memcpy(&s_nrm[3 * i], src, 12);
-            else { float f[4]; read_attr(src, a->type, f); memcpy(&s_nrm[3 * i], f, 12); }
+            if (a->type == 2) memcpy(&normals[3 * i], src, 12);
+            else { float f[4]; read_attr(src, a->type, f); memcpy(&normals[3 * i], f, 12); }
         }
-        int has_c1 = L.a[A_COLOR1].present;
-        if (has_c1) { a = &L.a[A_COLOR1]; conv_color(s_c1, 1, SRC(a), sstride[a->stream], count, a->type); }
-        light_vertices(s_vtx, s_nrm, s_c1, count, L.a[A_COLOR0].present, has_c1, WV);
+        if (L.a[A_COLOR1].present) {
+            a = &L.a[A_COLOR1];
+            conv_color(color1, 1, SRC(a), sstride[a->stream], count, a->type);
+        }
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+        if (!gpu_data) {
+            __atomic_add_fetch(&g_cpu_lit_draws, 1, __ATOMIC_RELAXED);
+#endif
+            light_vertices(s_vtx, s_nrm, s_c1, count, L.a[A_COLOR0].present, L.a[A_COLOR1].present, WV);
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+        }
+#endif
         lit = 0;
     }
 #undef SRC
@@ -1032,7 +1069,11 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     TMARK(1);
     const char *vbase = (const char *)s_vtx;
 #ifdef __vita__
-    void *gv = vglAllocFromScratch(sizeof(CV) * count);
+    void *gv = NULL;
+#ifdef PMW2_GPU_VERTICES
+    gv = gpu_data;
+#endif
+    if (!gv) gv = vglAllocFromScratch(sizeof(CV) * count);
     if (!gv) return;
     memcpy(gv, s_vtx, sizeof(CV) * count);
     if (!s_scratch_vbo) { glGenBuffers(1, &s_scratch_vbo); glGenBuffers(1, &s_scratch_ibo); }
@@ -1040,6 +1081,22 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     vglBufferData(GL_ARRAY_BUFFER, gv);
     vbase = NULL;
 #endif
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+    if (gpu_data) {
+        if (R->tss[0][1] <= 1 && S.bound[0] != s_white_tex) {
+            sh_active(0);
+            glBindTexture(GL_TEXTURE_2D, s_white_tex);
+            S.bound[0] = s_white_tex;
+        }
+        LightV lights[8] = {0};
+        int light_count = prepare_view_lights(lights);
+        d3d_gpu_vertices_bind(WV, R->proj, R->material, R->rs, lights, light_count,
+                              &gpu_combine, L.a[A_COLOR0].present, has_c1);
+        d3d_gpu_vertex_arrays(sizeof(CV), offsetof(CV, pos), offsetof(CV, c0),
+                              offsetof(CV, t), normal_offset, color1_offset);
+    } else
+#endif
+    {
 #ifdef __vita__
     /* the pointers are offsets into the scratch buffer object: the same every draw, set once */
     if (S.arrays != 1) {
@@ -1059,6 +1116,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 #ifdef __vita__
     }
 #endif
+    }
     if (indexed) {
 #ifdef __vita__
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_scratch_ibo);
@@ -1072,6 +1130,13 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         glDrawArrays(mode, 0, (GLsizei)nv);
     }
 #ifdef __vita__
+#ifdef PMW2_GPU_VERTICES
+    if (gpu_data) {
+        glUseProgram(0);
+        __atomic_add_fetch(&g_gpu_lit_draws, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_gpu_lit_vertices, count, __ATOMIC_RELAXED);
+    }
+#endif
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 #endif
     TMARK(2);

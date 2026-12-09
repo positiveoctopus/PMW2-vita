@@ -654,6 +654,15 @@ static void dv_Present(void) {
                    (double)g_gl_t[0] * ms, (double)g_gl_t[1] * ms, (double)g_gl_t[2] * ms);
           memset(g_gl_t, 0, sizeof g_gl_t);
           g_gl_draw_ticks = 0; s_swap_ticks = 0; }
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+        extern uint32_t g_gpu_lit_draws, g_gpu_lit_vertices, g_cpu_lit_draws;
+        uint32_t gpu_draws = __atomic_exchange_n(&g_gpu_lit_draws, 0, __ATOMIC_RELAXED);
+        uint32_t gpu_vertices = __atomic_exchange_n(&g_gpu_lit_vertices, 0, __ATOMIC_RELAXED);
+        uint32_t cpu_draws = __atomic_exchange_n(&g_cpu_lit_draws, 0, __ATOMIC_RELAXED);
+        if (gpu_draws || cpu_draws)
+            host_log("[GPU vertex lighting] %u draws, %u vertices on GPU; %u lit draws on CPU",
+                     gpu_draws, gpu_vertices, cpu_draws);
+#endif
         s_last_report = now;
         s_report_frames = 0;
         s_frame_max = 0;
