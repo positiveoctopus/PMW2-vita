@@ -178,6 +178,9 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   image checks. Private package `PMW2-gpu-native-x87.vpk`, SHA-256
   `15aa3624fda3aeaef5752bcf265cdfb87774a1e65549743728d695c9bfaa44bd`. The pre-x87 GPU candidate
   and owner-tested Test 16 rollback were verified and retained separately.
+  The candidate is available to the owner through the authenticated Cloud download route
+  `/PMW2-gpu-native-x87.vpk`. The rollback remains at `/PMW2-test16.vpk`. Both routes were
+  checked against the original packages byte for byte.
 - Performance plan after Test 16:
   1. Profile the game thread in the playable part of Forest 1A, then use per-function measurements
      to select the first native optimization. Its median frame time exceeds 33.3 ms even when
