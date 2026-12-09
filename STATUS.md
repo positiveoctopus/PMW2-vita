@@ -71,14 +71,20 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    Prova 15 (Vita): il journal conferma il renderer sul secondo core e il caricamento di Forest 1 e Forest 1A.
    Dopo il fotogramma 2896, il runtime ha registrato la chiamata alla funzione non tradotta `0x0042C9F0`
    e ha chiuso il processo, tornando alla Home senza dump. Indirizzo aggiunto a `tools/pmw2/seeds.txt`.
-   La prova su Vita oltre quel punto è ancora da fare con il VPK del test 16. Nei campioni finali del livello: circa 10–17 FPS.
-   Al fotogramma 2896: gioco 62,8 ms, renderer 60,7 ms, attesa flip/GPU 0,3 ms. RAM e VMEM di picco
-   non misurate.
+   Nei campioni finali del livello: circa 10–17 FPS. Al fotogramma 2896: gioco 62,8 ms, renderer 60,7 ms,
+   attesa flip/GPU 0,3 ms. RAM e VMEM di picco non misurate.
+   Prova 16 (Vita): Forest 1A è proseguito oltre il punto della prova 15. Il runtime si è poi chiuso
+   sull'istruzione `notrack call` a `0x011017EE` in patch.dll. Ultimo campione al fotogramma 4265:
+   16,2 FPS, gioco 61,6 ms, renderer 54,1 ms, attesa flip/GPU 0,3 ms.
+   Riferimento prestazioni in Forest 1A, 30 rapporti tra i fotogrammi 3508 e 4265: mediane di 12,3 FPS,
+   78,1 ms per il thread del gioco (di cui 0,05 ms in attesa del renderer), 66,6 ms per il disegno e 0,3 ms
+   di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
 - Build test 16: 14 modifiche widescreen applicate, 10.143 funzioni tradotte, `0x0042C9F0` presente
   nella tabella delle chiamate e nel binario ARM collegato. Integrità VPK e ID `PMW200001` verificati.
-  In attesa di prova su Vita in Forest 1A.
+- La bozza locale per le chiamate indirette con prefisso `notrack` passa il test di regressione sul PC.
+  Build dedicata sospesa per dare priorità alle prestazioni.
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
   runtime C, l'init di patch.dll (pool di 25 MB) e WinMain fino a Direct3DCreate9. 210/210 import dell'exe e 49/49 di
   patch.dll hanno un'implementazione (molte provvisorie: Bink disattivato, finestre di dialogo annullate).

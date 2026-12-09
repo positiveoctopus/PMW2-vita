@@ -77,10 +77,16 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   widescreen patch applied 14 byte runs. Translated 10,143 functions and verified `sub_0042C9F0` is in
   the dispatch table and linked ARM ELF. VPK zip integrity and title ID `PMW200001` verified.
   VPK SHA-256: `684620314a70accd85a9eec5df03d4f2c78b1efca9503ba826b522e1d0a5f6cc`.
-  The Vita bridge is unpaired. The next Vita test should replay Forest 1A past the Test 15 exit
-  before comparing graphics optimizations.
-  In Test 15, late level samples were about 10–17 FPS, with both the game and render threads exceeding the 33.3 ms
-  budget. The journal's ~0.3 ms flip/GPU wait is not a GPU execution timestamp.
+  On Vita, Test 16 went past the Test 15 stop in Forest 1A. It later exited at `0x011017EE`
+  on an unimplemented `notrack call` in patch.dll, after the last logged sample at frame 4265
+  (16.2 FPS; game 61.6 ms, rendering 54.1 ms, flip/GPU wait 0.3 ms).
+  A local draft normalizes CET-prefixed indirect branches; its host return-address checks pass.
+  The owner redirected work to performance before further compatibility fixes. The draft is in
+  the local stash and the crash-fix VPK build is paused. The bridge is unpaired.
+- Use Test 16 as the baseline for performance comparisons in Forest 1A before the stop. Across
+  30 reports (frames 3508–4265), median FPS was 12.3, game time 78.1 ms including 0.05 ms
+  waiting for the renderer, draw time 66.6 ms and flip/GPU wait 0.3 ms. This wait metric is not
+  GPU execution time. Measure again with the same route, graphics settings, and clocks.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
 - Performance plan agreed with the owner (in this order, after test 14's journal):
@@ -89,9 +95,11 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   2. Profile game functions inside a level and rewrite the hottest natively (game code 45-60 ms/frame).
   3. Spread vertex conversion over cores 3-4 if the renderer is still the bottleneck.
   4. Translator/compiler tuning (flags, single precision where the game does not need double).
-- Next: per-function profiling inside a level on the Vita (sample the game thread's current function, e.g. from
-  the watchdog's indirect-call ring or a timer-based sampler), then rewrite the hottest functions natively
-  (x87 math emulated with doubles is slow; the game skins characters on the CPU every frame).
+- Next: prioritize profiling the game thread in the playable part of Forest 1A. Its median frame
+  time exceeds the 33.3 ms target even when it spends effectively no time waiting for the renderer.
+  Use per-function measurements to select the first native optimization. Repeat the same route to
+  quantify the gain, then compare GPU fixed-function lighting against the existing CPU path.
+  Keep compatibility work paused unless a stop prevents collecting a comparable performance sample.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
 - Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,
