@@ -1260,17 +1260,30 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
  * PMW2_NOTHREAD=1 (PC) or a file ux0:data/pmw2/nothread (Vita): everything on the game thread, as before. */
 typedef struct { CmdHdr h; uint32_t state, count, rects, flags, color, stencil; float z; } CmdClear;
 typedef struct { CmdHdr h; int32_t i; } CmdRelTex;
-typedef struct { CmdHdr h; uint32_t frame; } CmdPresent;
+typedef struct { CmdHdr h; uint32_t frame, jump_sample; } CmdPresent;
+uint32_t pmw2_jump_sample(uint32_t frame);
 typedef struct { CmdHdr h; int32_t i; D3DRes r; uint32_t off[6 * D3D_MAX_LEVELS]; } CmdTex;
 static uint32_t s_tex_sent[D3D_MAX_RES], s_tex_obj[D3D_MAX_RES];   /* game side: texture version already sent */
-typedef struct { uint8_t *buf; uint32_t len, cap, state; } Arena;
+enum { BUFFER_COPIES = 64, EARLY_DRAW_BYTES = 256 << 10 };
+typedef struct { uint32_t object, version, address, bytes, payload; } BufferCopy;
+typedef struct {
+    uint8_t *buf;
+    uint32_t len, cap, state;
+    BufferCopy copies[BUFFER_COPIES];
+} Arena;
 static Arena s_arena[2];
 static int s_rec, s_exec;                 /* arena the game records into, arena the render thread executes */
 static RState s_last_state;
 static int s_threaded = -1;
 static volatile int s_busy;
+static int s_sent_draws_early, s_late_submit;
 static HostEvent *s_go, *s_done;
+#ifdef __vita__
+static uint32_t s_rendered_frame;
+#endif
 uint64_t g_gl_swap_ticks, g_gl_wait_ticks;  /* render thread: flip; game thread: waiting for the renderer */
+uint64_t g_gl_snapshot_saved;
+uint32_t g_gl_early_lists;
 int g_gl_thread_on;
 
 static void handoff(void);
@@ -1310,6 +1323,25 @@ static uint32_t rec_data(const void *p, uint32_t n) {       /* payload offset */
     uint32_t o = arena_reserve(CMD_DATA, n) + (uint32_t)sizeof(CmdHdr);
     memcpy(s_arena[s_rec].buf + o, p, n);
     return o;
+}
+
+/* A buffer may be rewritten between draws. Reuse an immutable copy only while
+ * the same unlocked resource version and exact range are in this command list. */
+static uint32_t rec_buffer(const D3DRes *buffer, uint32_t address, uint32_t bytes) {
+    if (!buffer || buffer->locked || address < buffer->data ||
+        address - buffer->data > buffer->size || bytes > buffer->size - (address - buffer->data))
+        return rec_data(G2H(address), bytes);
+
+    unsigned slot = ((buffer->obj >> 3) ^ (address >> 4) ^ (bytes >> 4)) & (BUFFER_COPIES - 1);
+    BufferCopy *copy = &s_arena[s_rec].copies[slot];
+    if (copy->payload && copy->object == buffer->obj && copy->version == buffer->version &&
+        copy->address == address && copy->bytes == bytes) {
+        g_gl_snapshot_saved += bytes;
+        return copy->payload;
+    }
+    uint32_t payload = rec_data(G2H(address), bytes);
+    *copy = (BufferCopy){buffer->obj, buffer->version, address, bytes, payload};
+    return payload;
 }
 static uint32_t rec_state(void) {
     RState st;
@@ -1429,23 +1461,34 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     for (int s = 0; s < 16; s++)               /* the vertices the draw reads, copied (the game rewrites them) */
         if (used & (1u << s)) {
             uint32_t n = c.sstride[s] ? c.count * c.sstride[s] : 64u;
-            c.soff[s] = rec_data(G2H(sbase[s] + first * c.sstride[s]), n);
+            uint32_t vb = up_vdata && s == 0 ? 0 : g_d3d.stream[s].vb;
+            c.soff[s] = rec_buffer(vb ? &g_d3d_res[vb - 1] : NULL,
+                                   sbase[s] + first * c.sstride[s], n);
         }
     if (indexed) {
         uint32_t ib = up_idata, fmt = up_ifmt;
+        const D3DRes *buffer = NULL;
         if (!up_idata) {
             if (!g_d3d.ib) return;
-            D3DRes *r = &g_d3d_res[g_d3d.ib - 1];
-            fmt = r->fmt;
-            ib = r->data + start * (fmt == 102 ? 4u : 2u);
+            buffer = &g_d3d_res[g_d3d.ib - 1];
+            fmt = buffer->fmt;
+            ib = buffer->data + start * (fmt == 102 ? 4u : 2u);
         }
         c.ifmt = fmt;
         c.ioff = (up_idata ? 0 : base_vertex) - (int32_t)first;
-        c.idata = rec_data(G2H(ib), c.nv * (fmt == 102 ? 4u : 2u));
+        c.idata = rec_buffer(buffer, ib, c.nv * (fmt == 102 ? 4u : 2u));
     }
     uint32_t o = arena_reserve(CMD_DRAW, sizeof c - sizeof(CmdHdr));
     c.h.type = CMD_DRAW; c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
+    /* Start the current frame as soon as the renderer is free and the first
+     * chunk is ready. This handoff never waits on the previous chunk. */
+    if (s_threaded > 0 && !s_late_submit && !s_sent_draws_early &&
+        s_arena[s_rec].len >= EARLY_DRAW_BYTES && !__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) {
+        s_sent_draws_early = 1;
+        g_gl_early_lists++;
+        handoff();
+    }
 }
 
 static void exec_arena(Arena *a) {
@@ -1469,11 +1512,19 @@ static void exec_arena(Arena *a) {
         case CMD_RELTEX: release_texture_now(((const CmdRelTex *)h)->i); break;
         case CMD_TEX: { const CmdTex *c = (const CmdTex *)h; exec_texture(c->i, &c->r, c->off, a->buf); break; }
         case CMD_PRESENT: {
+            const CmdPresent *present = (const CmdPresent *)h;
             void d3d_gl_apply_gamma(void), d3d_gl_frame_check(uint32_t);
             uint64_t t0 = host_os_perf_counter();
             d3d_gl_apply_gamma();
-            d3d_gl_frame_check(((const CmdPresent *)h)->frame);
+            d3d_gl_frame_check(present->frame);
+            uint32_t input_to_submit = present->jump_sample ? host_os_ticks_ms() - present->jump_sample : 0;
             host_gfx_present();
+            if (present->jump_sample)
+                host_log("  input: Cross sample to swap submission, frame %u: %u ms", present->frame + 1u,
+                         input_to_submit);
+#ifdef __vita__
+            s_rendered_frame = present->frame + 1u;
+#endif
             g_gl_swap_ticks += host_os_perf_counter() - t0;
             break; }
         default: break;
@@ -1482,6 +1533,7 @@ static void exec_arena(Arena *a) {
     }
     a->len = 0;
     a->state = 0;
+    memset(a->copies, 0, sizeof a->copies);
 }
 /* Hands the recorded commands to the renderer (inline mode: runs them). Also done in the middle of a frame when
  * the list grows past 8 MB: while loading a level the game draws for seconds without a flip, and the list
@@ -1499,9 +1551,35 @@ static void handoff(void) {
 static void render_thread(void *arg) {
     (void)arg;
     host_gfx_thread_attach();
+#ifdef __vita__
+    uint32_t last_present = host_os_ticks_ms();
+    uint32_t displayed_frame = 0;
+    int displayed = 0, loading_shown = 0;
+    char path[128];
+    int dir;
+    int64_t size;
+    host_os_data_path("no_loading_screen", path, sizeof path);
+    int loading_enabled = host_os_stat(path, &dir, &size) != 0;
+#endif
     for (;;) {
-        while (!__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) host_os_event_wait(s_go, 100);
+        while (!__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) {
+#ifdef __vita__
+            if (loading_enabled && displayed && !loading_shown && host_os_ticks_ms() - last_present >= 1000u) {
+                host_gfx_show_loading();
+                loading_shown = 1;
+            }
+#endif
+            host_os_event_wait(s_go, 100);
+        }
         exec_arena(&s_arena[s_exec]);
+#ifdef __vita__
+        if (s_rendered_frame != displayed_frame) {
+            displayed_frame = s_rendered_frame;
+            last_present = host_os_ticks_ms();
+            displayed = 1;
+            loading_shown = 0;
+        }
+#endif
         __atomic_store_n(&s_busy, 0, __ATOMIC_RELEASE);
         host_os_event_signal(s_done);
     }
@@ -1513,6 +1591,8 @@ void d3d_gl_present(uint32_t frame) {
         int dir; int64_t sz;
         host_os_data_path("nothread", path, sizeof path);
         s_threaded = !getenv("PMW2_NOTHREAD") && host_os_stat(path, &dir, &sz) != 0;
+        host_os_data_path("late_submit", path, sizeof path);
+        s_late_submit = getenv("PMW2_LATE_SUBMIT") || host_os_stat(path, &dir, &sz) == 0;
         if (s_threaded) {
             s_go = host_os_event_create();
             s_done = host_os_event_create();
@@ -1522,11 +1602,12 @@ void d3d_gl_present(uint32_t frame) {
         g_gl_thread_on = s_threaded;
         host_log("  renderer: %s", s_threaded ? "own thread (second core), one frame behind the game" : "on the game thread");
     }
-    CmdPresent c = {{CMD_PRESENT, 0}, frame};
+    CmdPresent c = {{CMD_PRESENT, 0}, frame, pmw2_jump_sample(frame)};
     uint32_t o = arena_reserve(CMD_PRESENT, sizeof c - sizeof(CmdHdr));
     c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
     handoff();
+    s_sent_draws_early = 0;
 }
 
 uint64_t d3d_gl_upload_bytes(void) { uint64_t b = s_upload_bytes; s_upload_bytes = 0; return b; }

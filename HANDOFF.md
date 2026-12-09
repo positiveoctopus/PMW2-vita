@@ -16,8 +16,10 @@ in the cloud, when it has a specific change or measurement to validate on hardwa
   [UG1VITA](https://github.com/NDRWhun/UG1VITA/tree/5536734)
 - Keep the last owner-tested VPK intact under its original versioned filename as a private
   rollback before sending a newer VPK. Verify its SHA-256 and keep it available alongside
-  the new build. Current rollback: `PMW2-test16.vpk`, with the SHA-256 recorded below.
-  Reinstall it in VitaShell to go back to that build.
+  the new build. The last owner-tested rollback is `PMW2-gpu-native-x87.vpk` (SHA-256
+  `15aa3624fda3aeaef5752bcf265cdfb87774a1e65549743728d695c9bfaa44bd`). The prior package
+  with PlayStation prompts, `PMW2-gpu-x87-controls.vpk`, and the older `PMW2-test16.vpk`
+  are also kept. Reinstall the desired package in VitaShell to roll back.
 - Every change also goes into this file (state, next steps, anything a new session must know), not only into
   `STATUS.md`: the owner may switch to another agent at any time.
 - Keep `STATUS.md` honest: say what was measured on the Vita and what only on the PC test build.
@@ -238,6 +240,38 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   The diagnostic was checked in a Linux run and compiled for ARM. Profile the loader before
   choosing archive prefetch or CPU optimizations. Keep a loading screen visible during the gap
   independently of speeding up the underlying work.
+- Combined performance, input and loading candidate (December 9). The threaded `host_d3d9_gl.c`
+  renderer reuses an immutable vertex or index snapshot within a command list when the unlocked
+  resource ID, version and byte range match. Immediate draw data still has its own snapshot.
+  The renderer can start the current frame at 256 KiB when the previous list is done, then
+  receives the remaining commands at `Present`. The journal reports bytes reused and the
+  count of early lists. The normal two-arena ordering still applies. Use `late_submit` in
+  `ux0:data/pmw2/` or `PMW2_LATE_SUBMIT=1` on Linux to isolate the early submission change.
+  Consulted UG1VITA's GXM draw stream and PES5Vita's renderer and x87 approach.
+- DirectInput on Vita merges new button-down transitions from up to 16 pad samples into
+  the next game update. The game still polls once per frame, and the startup skip keeps
+  consuming the held button until release. An empty `ux0:data/pmw2/input_timing` (or
+  `PMW2_INPUT_TIMING=1` on Linux) logs Croce from the pad read through swap submission.
+  This covers the host interval up to submission. It excludes time before the pad read,
+  scanout and the game's own time to apply a command to the on-screen action.
+- After one second without a new frame, an idle Vita render thread can show `CARICAMENTO...`
+  in a separate 2 MiB display buffer. The next normal vitaGL frame takes over. The same
+  indicator can appear during another lengthy render gap. `ux0:data/pmw2/no_loading_screen`
+  suppresses it. The x87 locals pass also optimizes the DXT decoder `0x00594805`, seen in the
+  loading watchdog. An ARM differential check matched the previous guest outputs and state in
+  all 4,716 cases. The median dynamic ARM instruction count for the decoder fell by 7 to 9%
+  in the single and double precision test modes. Measure the actual transition time on Vita.
+- Isolated checks covered snapshot lifetime, pad sample ordering and short taps, and the
+  loading bitmap. Linux reached Forest 1 with early submission enabled and disabled,
+  without GL errors in either run. The two logs confirmed the scheduling switch, snapshot
+  hits during menu loading and the Croce timing log. The ARM build linked, and the VPK title ID, archive
+  and included flat image passed validation. Test hardware frame pacing, both prompts and
+  the intro skip, loading visibility and return to normal display on the same Forest 1A route.
+- Private candidate `/PMW2-fps-input-loading.vpk`, SHA-256
+  `07ef314767d003ceea857651ed19ea9c5bd1fa8372b1967f8e30f1fea93a200e`. The owner-only Cloud
+  preview on port 3000 serves the candidate and the three rollback packages above. The
+  response bodies matched the original files locally. The preview needs an active Cloud
+  environment and the session's authenticated access.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
 - Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,

@@ -90,6 +90,17 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   registrato attività del gioco durante le attese, seguite dalla ripresa del rendering.
 
 ## Verificato solo nel cloud
+- Build prestazioni, input e caricamenti. Il renderer anticipa il primo blocco di comandi
+  quando è libero e riusa le copie valide di vertici e indici nella stessa lista. I campioni
+  recenti del pad conservano le pressioni brevi fino al prossimo aggiornamento del gioco.
+  Con il renderer parallelo, dopo circa un secondo senza un nuovo fotogramma può comparire
+  `CARICAMENTO...`. Il prossimo fotogramma normale prende il suo posto.
+- Il decoder DXT `0x00594805` è stato verificato in emulazione ARM, con 4.716 casi identici
+  alla versione precedente. In due modalità di precisione esegue circa il 7–9% di istruzioni
+  in meno nella singola funzione. Su Linux, Forest 1 si avvia con o senza invio anticipato,
+  senza errori GL. I log confermano il riuso di copie all'avvio e la misura per Croce.
+  Restano da misurare su Vita FPS, risposta
+  dei comandi e durata delle transizioni, e da verificare la commutazione del display.
 - Nei blocchi di almeno un secondo tra due fotogrammi, il journal riporta tempo, chiamate e
   byte letti da `ReadFile`. Il tempo aggrega tutti i thread del gioco. Verificato su Linux
   e compilato per ARM. I tempi delle letture su Vita restano da raccogliere.

@@ -14,7 +14,7 @@
  * Camera speed: ux0:data/pmw2/camera.txt (Linux: $PMW2_DATA/camera.txt) holds one number, the mouse speed at
  * full deflection in mouse units per second (default 900). The stick has a dead zone and a squared response
  * curve, and the speed follows real time, not the frame rate. */
-#include "host.h"
+#include "host_port.h"
 #include "host_os.h"
 #include "host_pad.h"
 
@@ -31,6 +31,11 @@ static uint64_t s_last;
 static int s_init;
 static int s_intro_active, s_intro_skipped;
 static uint16_t s_intro_buttons;
+static int s_trace_input;
+static uint16_t s_previous_buttons;
+static uint32_t s_jump_frame = UINT32_MAX, s_jump_sample;
+
+uint32_t pmw2_jump_sample(uint32_t frame) { return s_jump_frame == frame ? s_jump_sample : 0; }
 
 void sub_00442E00_guest(void);
 void sub_0055B070_guest(void);
@@ -70,12 +75,17 @@ static void init(void) {
     char path[512];
     host_os_data_path("camera.txt", path, sizeof path);
     FILE *f = fopen(path, "r");
+    int from_file = f != NULL;
     if (f) {
         float v;
         if (fscanf(f, "%f", &v) == 1 && v > 0.0f && v < 100000.0f) s_speed = v;
         fclose(f);
     }
-    host_log("  controls: pad -> keyboard + mouse (camera speed %.0f, %s)", s_speed, f ? path : "default");
+    host_log("  controls: pad -> keyboard + mouse (camera speed %.0f, %s)", s_speed, from_file ? path : "default");
+    int dir;
+    int64_t size;
+    host_os_data_path("input_timing", path, sizeof path);
+    s_trace_input = getenv("PMW2_INPUT_TIMING") || host_os_stat(path, &dir, &size) == 0;
 }
 
 static float stick(int16_t v) {
@@ -92,10 +102,19 @@ static float stick(int16_t v) {
 void pmw2_virtual_input(uint8_t keys[256], int32_t *dx, int32_t *dy, uint8_t buttons[4]) {
     if (!s_init) init();
     HostPad p;
+    uint16_t pressed = 0;
+#ifdef __vita__
+    if (!host_pad_read_buffered(0, &p, &pressed)) memset(&p, 0, sizeof p);
+#else
     if (!host_pad_read(0, &p)) memset(&p, 0, sizeof p);
-    uint16_t b = p.buttons;
-    s_intro_buttons &= b;
-    b &= (uint16_t)~s_intro_buttons;        /* a held skip press must not activate the menu */
+#endif
+    uint16_t b = (p.buttons | pressed) & (uint16_t)~s_intro_buttons;
+    s_intro_buttons &= p.buttons;           /* a skip press must not also activate the menu */
+    if (s_trace_input && (b & ~s_previous_buttons & PAD_A)) {
+        s_jump_frame = host_frame_count();
+        s_jump_sample = host_os_ticks_ms();
+    }
+    s_previous_buttons = b;
     const int16_t T = 16384;                  /* half deflection: digital movement threshold */
     keys[DIK_A] |= p.lx < -T; keys[DIK_D] |= p.lx > T;
     keys[DIK_W] |= p.ly > T;  keys[DIK_S] |= p.ly < -T;

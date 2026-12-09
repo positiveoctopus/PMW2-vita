@@ -37,5 +37,9 @@ void host_pad_init(void);
 int host_pad_connected(int i);
 /* État de la manette i ; renvoie 0 si elle est débranchée. */
 int host_pad_read(int i, HostPad *out);
+#ifdef __vita__
+/* Also return press edges retained in the controller's recent sample history. */
+int host_pad_read_buffered(int i, HostPad *out, uint16_t *pressed);
+#endif
 
 #endif

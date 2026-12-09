@@ -54,18 +54,46 @@ static void first_use(int k) {
     if (!seen[k]) { seen[k] = 1; host_log("Manette : première utilisation de %s", name[k]); }
 }
 
-int host_pad_read(int i, HostPad *out) {
+static SceCtrlData read_history(const SceCtrlData *samples, int count, uint32_t *pressed) {
+    static uint64_t previous_time;
+    static uint32_t previous_buttons;
+    int step = samples[0].timeStamp <= samples[count - 1].timeStamp ? 1 : -1;
+    SceCtrlData newest = samples[step > 0 ? count - 1 : 0];
+    /* A long pause or suspension must not replay old button presses. */
+    if (previous_time && newest.timeStamp - previous_time <= 250000u) {
+        uint32_t held = previous_buttons;
+        int index = step > 0 ? 0 : count - 1;
+        for (int n = 0; n < count; ++n, index += step) {
+            if (samples[index].timeStamp <= previous_time) continue;
+            uint32_t buttons = samples[index].buttons;
+            *pressed |= buttons & ~held;
+            held = buttons;
+        }
+    }
+    previous_time = newest.timeStamp;
+    previous_buttons = newest.buttons;
+    return newest;
+}
+
+static int read_pad(int i, HostPad *out, uint16_t *pressed) {
     memset(out, 0, sizeof *out);
+    if (pressed) *pressed = 0;
     if (i != 0) return 0;
-    SceCtrlData c;
-    if (sceCtrlPeekBufferPositive(0, &c, 1) < 0) return 0;
+    SceCtrlData samples[16];
+    int count = sceCtrlPeekBufferPositive(0, samples, pressed ? 16 : 1);
+    if (count < 1) return 0;
+    uint32_t edges = 0;
+    SceCtrlData c = pressed ? read_history(samples, count, &edges) : samples[0];
     static const struct { uint32_t vita; uint16_t pad; } map[] = {
         {SCE_CTRL_CROSS, PAD_A}, {SCE_CTRL_CIRCLE, PAD_B}, {SCE_CTRL_SQUARE, PAD_X}, {SCE_CTRL_TRIANGLE, PAD_Y},
         {SCE_CTRL_LTRIGGER, PAD_LB}, {SCE_CTRL_RTRIGGER, PAD_RB}, {SCE_CTRL_SELECT, PAD_BACK},
         {SCE_CTRL_START, PAD_START}, {SCE_CTRL_UP, PAD_UP}, {SCE_CTRL_DOWN, PAD_DOWN}, {SCE_CTRL_LEFT, PAD_LEFT},
         {SCE_CTRL_RIGHT, PAD_RIGHT},
     };
-    for (size_t k = 0; k < sizeof map / sizeof map[0]; k++) if (c.buttons & map[k].vita) out->buttons |= map[k].pad;
+    for (size_t k = 0; k < sizeof map / sizeof map[0]; k++) {
+        if (c.buttons & map[k].vita) out->buttons |= map[k].pad;
+        if (pressed && (edges & map[k].vita)) *pressed |= map[k].pad;
+    }
     out->lx = axis(c.lx, 0);
     out->ly = axis(c.ly, 1);                                    /* XInput : vers le haut = positif */
     out->rx = axis(c.rx, 0);
@@ -89,3 +117,7 @@ int host_pad_read(int i, HostPad *out) {
     }
     return 1;
 }
+
+int host_pad_read(int i, HostPad *out) { return read_pad(i, out, NULL); }
+
+int host_pad_read_buffered(int i, HostPad *out, uint16_t *pressed) { return read_pad(i, out, pressed); }

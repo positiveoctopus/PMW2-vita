@@ -679,6 +679,13 @@ static void dv_Present(void) {
                    (double)g_gl_t[0] * ms, (double)g_gl_t[1] * ms, (double)g_gl_t[2] * ms);
           memset(g_gl_t, 0, sizeof g_gl_t);
           g_gl_draw_ticks = 0; s_swap_ticks = 0; }
+        extern uint64_t g_gl_snapshot_saved;
+        extern uint32_t g_gl_early_lists;
+        if (g_gl_snapshot_saved || g_gl_early_lists)
+            host_log("    draw snapshots: %.1f KiB reused, %u frames submitted in two stages",
+                     (double)g_gl_snapshot_saved / 1024.0, g_gl_early_lists);
+        g_gl_snapshot_saved = 0;
+        g_gl_early_lists = 0;
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
         extern uint32_t g_gpu_lit_draws, g_gpu_lit_vertices, g_cpu_lit_draws;
         uint32_t gpu_draws = __atomic_exchange_n(&g_gpu_lit_draws, 0, __ATOMIC_RELAXED);
