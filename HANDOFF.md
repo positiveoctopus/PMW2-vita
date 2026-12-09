@@ -341,3 +341,14 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   Private package `PMW2-renderer-loading-opt.vpk`, SHA-256
   `6fb1fdf59e095106e11747ad1778543bb1bca7d265aa0892178fd1ba06275db6`.
   Verified the HTTP body. Retain the renderer-only candidate and stable rollback.
+- Owner Vita journal for the combined VPK (runtime stamp 23:17:12). In the
+  comparable 1,324-frame Forest 1A window, throughput was 13.7 FPS median versus
+  14.6 with late submission on the older package. Median game time was 72.5 ms
+  versus 68.2, and renderer time 55.6 ms versus 51.8. Routes and draw counts
+  differ, so causation is unconfirmed. Renderer wait stayed at 0.0 ms median.
+  The new visibility timing was 37.5 ms median and vertex preparation 8.7 ms.
+  The old vertices bucket included visibility on surviving draws, so its
+  28.1 ms is not a like-for-like comparison. The main 43-read loading gap
+  fell from 33.699 to 32.743 s. Loading framebuffer allocation still failed.
+  Prioritize hardware profiling of the game thread and reducing visibility
+  work with a verified conservative culling path.
