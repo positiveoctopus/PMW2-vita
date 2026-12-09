@@ -81,6 +81,9 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
+- Test 17: build Vita con l'ottimizzazione dell'illuminazione CPU e le chiamate indirette corrette.
+  Collegamento ARM, integrità VPK e ID `PMW200001` verificati. Funzioni, etichette e riferimenti
+  della nuova analisi coincidono con il test 16. Prova e misure sulla Vita ancora da fare.
 - Illuminazione CPU ottimizzata: preparazione dei materiali e delle luci in base ai dati effettivamente
   usati, con riuso del vettore di vista tra luci speculari. Output identico bit per bit su 524.288 vertici
   sintetici e tempo della funzione ridotto del 5,5–7,1% nei tre casi misurati sul PC x86-64.

@@ -118,6 +118,12 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   for lighting and skinning, plus optional compiler PGO and native overrides. Study the
   technique while retaining PMW2's own D3D9 material and light rules.
   [UG1VITA source at 5536734](https://github.com/NDRWhun/UG1VITA/tree/5536734)
+- Test 17 combines the CPU lighting pass and prefixed-call fix in a normal build
+  (`PROFILE=0`). Clean disassembly reproduces the previous function, label and cross-reference
+  tables. Verified the linked ARM build and VPK integrity; it contains the same flat game
+  image and title ID as Test 16. Test 17 SHA-256:
+  `50bce426af06ac359bd75d8bbd073429cf796cfee7ac29d0ad12055fa6e10e99`.
+  Test 16 remains the private rollback VPK. Test 17 hardware checks are pending.
 - Performance plan after Test 16:
   1. Profile the game thread in the playable part of Forest 1A, then use per-function measurements
      to select the first native optimization. Its median frame time exceeds 33.3 ms even when
