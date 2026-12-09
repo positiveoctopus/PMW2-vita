@@ -89,6 +89,13 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   30 reports (frames 3508–4265), median FPS was 12.3, game time 78.1 ms including 0.05 ms
   waiting for the renderer, draw time 66.6 ms and flip/GPU wait 0.3 ms. This wait metric is not
   GPU execution time. Measure again with the same route, graphics settings, and clocks.
+- The optional sampling build (`PROFILE=1 bash runtime/vita/build_vita.sh`) writes to
+  `work/vita-profile/pmw2.vpk`. It reuses the PMW2 translation and records the current guest
+  function in its thread-local register block. The sampler logs the 12 most-seen addresses
+  every 5 seconds in `journal.txt`, with frame bounds and the count of skipped samples.
+  Collect the profile while playing the known Forest 1A route before the Test 16 stop.
+  Use the sample ranking to choose what to optimize. Use a normal build for the FPS
+  comparison, since the sampling and function markers have overhead.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
 - Performance plan after Test 16:

@@ -254,11 +254,13 @@ void host_os_stack_report(void) {
 static void (*s_big_fn)(void);
 static uint32_t s_big_size;
 void host_profile_start(void *game_cpu);   /* host_profile_vita.c */
+void host_profile_stop(void);
 static void big_body(void *arg) {
     (void)arg;
     int slot = stack_watch_begin(s_big_size);
     host_profile_start(recomp_cpu_base);   /* version de profil seulement (sinon : rien) */
     s_big_fn();
+    host_profile_stop();
     stack_watch_end(slot);
 }
 static void *big_thread(void *arg) { host_cpu_thread_run(big_body, arg); return NULL; }

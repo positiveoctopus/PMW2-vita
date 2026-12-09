@@ -2,36 +2,52 @@
 # PS Vita build: work/vita/pmw2.vpk = the translated game code + the Vita runtime + PMW2_flat.exe (app0:).
 # Needs: VitaSDK ($VITASDK/bin in PATH), vitaGL; the translated code (work/c/recompiled.c, see README).
 #   runtime/vita/build_vita.sh                  # runtime + link + .vpk
+#   PROFILE=1 runtime/vita/build_vita.sh        # sampling build in work/vita-profile
 #   REBUILD_GUEST=1 runtime/vita/build_vita.sh  # also recompiles the game code (~10 min on 4 cores)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export VITASDK="${VITASDK:-$HOME/vitasdk}"
 export PATH="$VITASDK/bin:$PATH"
 CC="arm-vita-eabi-gcc"
-VINC=work/vita/inc
-OBJ=work/vita/obj
 OUT=work/vita
-mkdir -p $OBJ $VINC
+GUEST_SRC=work/c/split
+PROFILE_CFLAGS=
+if [ "${PROFILE:-0}" = "1" ]; then
+  OUT=work/vita-profile
+  PROFILE_CFLAGS=-DPMW2_PROFILE
+fi
+VINC=$OUT/inc
+OBJ=$OUT/obj
+mkdir -p "$OBJ" "$VINC"
 # r9 = game memory, r10 = the thread's x86 register block, in all code (gen_recomp_cpu.py)
-CFLAGS="-O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -fwrapv -fno-strict-aliasing -include $VINC/recomp_cpu_reg.h"
+CFLAGS="-O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -fwrapv -fno-strict-aliasing $PROFILE_CFLAGS -include $VINC/recomp_cpu_reg.h"
 GUESTFLAGS="-fstrict-aliasing -include $VINC/guest_attrs.h -include work/gen/missing_decls.h -w"
 RTFLAGS="-Wall -Wno-unused-function -Wno-format -Wno-unused-variable"
 INC="-I $VINC -I runtime/common -I runtime/port -I runtime/pmw2 -I runtime/vita -I tools/research/xboxrecomp/templates/runtime"
 python3 -I runtime/vita/gen_recomp_cpu.py tools/research/xboxrecomp/templates/runtime/recomp_types.h $VINC
 python3 -I tools/pmw2/gen_patch_imports.py work/PMW2_flat.exe.imports.json work/gen/patch_imports.c
-python3 -I tools/pmw2/apply_overrides.py runtime/pmw2/overrides.txt work/c/split
-if [ "${REBUILD_GUEST:-0}" = "1" ] || [ ! -f $OBJ/dispatch_table.o ]; then
-  echo "game code for ARM (parallel)..."
-  ls work/c/split/part_*.c | xargs -P "$(nproc)" -I{} sh -c \
-    'b=$(basename {} .c); '"$CC $CFLAGS $GUESTFLAGS $INC"' -c {} -o '"$OBJ"'/$b.o || echo "FAIL $b"'
-  $CC $CFLAGS $GUESTFLAGS $INC -c work/gen/dispatch_table.c -o $OBJ/dispatch_table.o
-  $CC $CFLAGS $GUESTFLAGS $INC -c work/gen/missing_stubs.c -o $OBJ/missing_stubs.o
+python3 -I tools/pmw2/apply_overrides.py runtime/pmw2/overrides.txt "$GUEST_SRC"
+if [ "${PROFILE:-0}" = "1" ]; then
+  python3 -I tools/pe2xrecomp/prof_marks.py "$GUEST_SRC" "$OUT/split"
+  GUEST_SRC=$OUT/split
 fi
-for c in work/c/split/part_*.c; do
-  o=$OBJ/$(basename $c .c).o
-  if [ "$c" -nt "$o" ]; then echo "game code: $c changed"; $CC $CFLAGS $GUESTFLAGS $INC -c $c -o $o & fi
+GUEST_CHANGED=()
+for c in "$GUEST_SRC"/part_*.c; do
+  o=$OBJ/$(basename "$c" .c).o
+  if [ "${REBUILD_GUEST:-0}" = "1" ] || [ "$c" -nt "$o" ]; then
+    GUEST_CHANGED+=("$c")
+  fi
 done
-wait
+if [ "${#GUEST_CHANGED[@]}" -ne 0 ]; then
+  echo "game code for ARM (parallel): ${#GUEST_CHANGED[@]} source files"
+  printf '%s\0' "${GUEST_CHANGED[@]}" | xargs -0 -P "$(nproc)" -I{} sh -c \
+    'b=$(basename "$1" .c); exec '"$CC $CFLAGS $GUESTFLAGS $INC"' -c "$1" -o '"$OBJ"'/"$b.o"' sh {}
+fi
+for c in dispatch_table missing_stubs; do
+  if [ "${REBUILD_GUEST:-0}" = "1" ] || [ "work/gen/$c.c" -nt "$OBJ/$c.o" ]; then
+    $CC $CFLAGS $GUESTFLAGS $INC -c "work/gen/$c.c" -o "$OBJ/$c.o"
+  fi
+done
 echo "runtime..."
 rm -f $OBJ/rt_*.o $OBJ/pad_size
 RT="runtime/common/host_runtime.c runtime/common/host_heap.c runtime/common/host_dsound.c

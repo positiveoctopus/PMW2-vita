@@ -51,8 +51,8 @@ recomp_func_t recomp_lookup_kernel(uint32_t va) {
     uint32_t i = (va - SYNTH_BASE) / 4u;
     if (i >= s_nimp) return NULL;
     s_cur_import = i;
-#if defined(PES5_PROFIL) && defined(HOST_CPU_IN_REG)
-    *(volatile uint32_t *)(recomp_cpu_base + 376) = va;     /* profileur : temps de la couche hôte */
+#ifdef PMW2_PROFILE
+    HOST_PROFILE_MARK(va);
 #endif
     if (s_trace) host_log("  -> %s!%s(%08X, %08X, %08X)", s_imp[i].dll, s_imp[i].name, ARG(0), ARG(1), ARG(2));
     return s_imp[i].fn ? s_imp[i].fn : unimplemented_import;

@@ -1,121 +1,138 @@
-/* Profileur par échantillonnage du thread du jeu, sur la Vita.
- *
- * Seulement dans la version de profil : PROFIL=1 bash runtime/vita/build_vita.sh, qui compile
- * le C traduit marqué par tools/pe2xrecomp/prof_marks.py (chaque fonction écrit son adresse
- * dans la case 376 du bloc de registres de son thread) et définit PES5_PROFIL.
- *
- * Un thread lit la case du thread du jeu toutes les 0,5 à 1,5 ms (durée irrégulière, pour ne
- * pas se caler sur le rythme du jeu) et compte les adresses. Les fonctions de la couche hôte
- * appelées par le jeu (Direct3D, fichiers…) apparaissent sous leur adresse 0xFE…… avec leur nom.
- * Les échantillons « match » sont ceux des fenêtres de 300 images où le jeu dessine plus de
- * 100 fois par shader par image ; les échantillons « image longue » sont ceux du match pris
- * alors que l'image en cours dure déjà depuis plus de 40 ms (brefs arrêts). Le classement,
- * par échantillons d'images longues puis de match, est réécrit toutes les 10 s dans
- * ux0:data/pes5/profil.txt. */
+/* Opt-in sampling of the translated PMW2 game thread. The addresses in a
+ * report are guest function markers, sampled while that thread is running. */
 #include "host.h"
 #include "host_os.h"
 
-void host_profile_start(void *game_cpu);
-
-#ifdef PES5_PROFIL
-#include <stdio.h>
+#ifdef PMW2_PROFILE
+#include <stdlib.h>
 #include <string.h>
 #include <psp2/kernel/threadmgr.h>
-#include <psp2/kernel/processmgr.h>
-#include <psp2/io/fcntl.h>
 
-extern volatile uint32_t g_pes5_vs_draws;          /* host_port_d3d8_dev.c */
-extern volatile uint64_t g_pes5_present_t;         /* idem : horloge au dernier Present */
-const char *host_import_name_for(uint32_t va);     /* host_port_imports.c */
+#define PROFILE_HASH_BITS 14u
+#define PROFILE_SLOTS (1u << PROFILE_HASH_BITS)
+#define PROFILE_TOP 12u
+#define PROFILE_INTERVAL_US 5000000u
 
-#define NSLOT 16384u
-typedef struct { uint32_t va, all, match, longue; } Entry;
-static Entry s_tab[NSLOT];
-static Entry s_sorted[NSLOT];
-static volatile const char *s_cpu;
-static uint32_t s_all, s_match, s_longue, s_none;
-static char s_buf[96 << 10];
+typedef struct {
+    uint32_t address;
+    uint32_t samples;
+} ProfileEntry;
 
-static void count(uint32_t va, int match, int longue) {
-    uint32_t k = (va * 2654435761u) >> 18;
-    for (uint32_t n = 0; n < NSLOT; n++, k = (k + 1) & (NSLOT - 1)) {
-        if (s_tab[k].va == va || !s_tab[k].va) {
-            s_tab[k].va = va;
-            s_tab[k].all++;
-            if (match) s_tab[k].match++;
-            if (longue) s_tab[k].longue++;
+static ProfileEntry s_entries[PROFILE_SLOTS];
+static SceUID s_sampler = -1;
+static SceUID s_game_thread;
+static char *s_game_cpu;
+static uint32_t s_sampling;
+static uint32_t s_frame;
+static uint32_t s_window_start;
+static uint32_t s_running_samples;
+static uint32_t s_marked_samples;
+static uint32_t s_skipped_samples;
+
+const char *host_import_name_for(uint32_t address);
+
+void host_d3d9_present_hook(void) {
+    __atomic_add_fetch(&s_frame, 1, __ATOMIC_RELAXED);
+}
+
+static void record_sample(uint32_t address) {
+    uint32_t slot = (address * 2654435761u) >> (32u - PROFILE_HASH_BITS);
+    for (uint32_t n = 0; n < PROFILE_SLOTS; n++, slot = (slot + 1) & (PROFILE_SLOTS - 1)) {
+        ProfileEntry *entry = &s_entries[slot];
+        if (!entry->samples || entry->address == address) {
+            entry->address = address;
+            entry->samples++;
+            s_marked_samples++;
             return;
         }
     }
 }
 
-static int by_match(const void *a, const void *b) {
-    const Entry *x = a, *y = b;
-    if (x->longue != y->longue) return x->longue > y->longue ? -1 : 1;
-    if (x->match != y->match) return x->match > y->match ? -1 : 1;
-    return x->all > y->all ? -1 : x->all < y->all;
+static int compare_samples(const void *a, const void *b) {
+    const ProfileEntry *left = a;
+    const ProfileEntry *right = b;
+    return (left->samples < right->samples) - (left->samples > right->samples);
 }
 
-static void dump(void) {
-    uint32_t n = 0;
-    for (uint32_t k = 0; k < NSLOT; k++)
-        if (s_tab[k].va) s_sorted[n++] = s_tab[k];
-    qsort(s_sorted, n, sizeof(Entry), by_match);
-    size_t len = (size_t)snprintf(s_buf, sizeof s_buf,
-        "# %u échantillons, dont %u en match et %u pendant des images longues du match ; %u hors du code traduit\n"
-        "# adresse, échantillons d'images longues, %% des images longues, %% cumulé, échantillons en match, "
-        "%% du match, échantillons au total, nom (couche hôte)\n",
-        s_all, s_match, s_longue, s_none);
-    uint32_t cum = 0;
-    for (uint32_t i = 0; i < n && i < 600 && len < sizeof s_buf - 200; i++) {
-        cum += s_sorted[i].longue;
-        const char *name = s_sorted[i].va >= 0xFE000000u ? host_import_name_for(s_sorted[i].va) : NULL;
-        len += (size_t)snprintf(s_buf + len, sizeof s_buf - len, "%08X %u %.2f %.2f %u %.2f %u %s\n", s_sorted[i].va,
-                                s_sorted[i].longue, s_longue ? 100.0 * s_sorted[i].longue / s_longue : 0.0,
-                                s_longue ? 100.0 * cum / s_longue : 0.0, s_sorted[i].match,
-                                s_match ? 100.0 * s_sorted[i].match / s_match : 0.0, s_sorted[i].all, name ? name : "");
+static void report_samples(uint32_t frame) {
+    if (s_running_samples || s_skipped_samples) {
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < PROFILE_SLOTS; i++) {
+            if (s_entries[i].samples) s_entries[count++] = s_entries[i];
+        }
+        qsort(s_entries, count, sizeof s_entries[0], compare_samples);
+
+        host_log("[CPU profile] frames %u-%u, %u running samples, %u attributed, %u skipped",
+                 s_window_start, frame, s_running_samples, s_marked_samples, s_skipped_samples);
+        for (uint32_t i = 0; i < count && i < PROFILE_TOP; i++) {
+            ProfileEntry entry = s_entries[i];
+            const char *name = host_import_name_for(entry.address);
+            host_log("[CPU profile] 0x%08X %u samples (%.1f%% of running) %s",
+                     entry.address, entry.samples, 100.0 * entry.samples / s_running_samples,
+                     name ? name : "");
+        }
+        memset(s_entries, 0, sizeof s_entries);
+        s_running_samples = 0;
+        s_marked_samples = 0;
+        s_skipped_samples = 0;
     }
-    SceUID fd = sceIoOpen("ux0:data/pes5/profil.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd >= 0) {
-        sceIoWrite(fd, s_buf, len);
-        sceIoClose(fd);
-    }
+    s_window_start = frame;
 }
 
-static int sampler(SceSize args, void *argp) {
+static int sample_game(SceSize args, void *argp) {
     (void)args;
     (void)argp;
-    uint32_t rnd = 12345;
-    SceUInt64 next = sceKernelGetProcessTimeWide() + 10000000u;
-    for (;;) {
-        rnd = rnd * 1664525u + 1013904223u;
-        sceKernelDelayThread(500u + (rnd >> 22) % 1000u);
-        uint32_t va = *(volatile const uint32_t *)(s_cpu + 376);
-        int match = g_pes5_vs_draws > 100;
-        uint64_t t0 = g_pes5_present_t;
-        int longue = match && t0 && sceKernelGetProcessTimeWide() - t0 > 40000u;
-        s_all++;
-        if (match) s_match++;
-        if (longue) s_longue++;
-        if (va) count(va, match, longue);
-        else s_none++;
-        if (sceKernelGetProcessTimeWide() >= next) {
-            dump();
-            next += 10000000u;
+    uint32_t random = 12345;
+    uint64_t next_report = host_os_perf_counter() + PROFILE_INTERVAL_US;
+    SceKernelThreadInfo info = { .size = sizeof info };
+
+    while (__atomic_load_n(&s_sampling, __ATOMIC_ACQUIRE)) {
+        random = random * 1664525u + 1013904223u;
+        sceKernelDelayThread(2000u + (random >> 20) % 2000u);
+        uint32_t frame = __atomic_load_n(&s_frame, __ATOMIC_RELAXED);
+        if (!frame) continue;
+        if (sceKernelGetThreadInfo(s_game_thread, &info) >= 0 &&
+            (info.status & SCE_THREAD_RUNNING)) {
+            s_running_samples++;
+            uint32_t address = __atomic_load_n(HOST_PROFILE_SLOT(s_game_cpu), __ATOMIC_RELAXED);
+            if (address) record_sample(address);
+        } else {
+            s_skipped_samples++;
+        }
+        uint64_t now = host_os_perf_counter();
+        if (now >= next_report) {
+            report_samples(frame);
+            next_report = now + PROFILE_INTERVAL_US;
         }
     }
     return 0;
 }
 
 void host_profile_start(void *game_cpu) {
-    s_cpu = game_cpu;
-    /* Plus prioritaire que le jeu (159) : l'échantillon tombe à l'heure prévue. */
-    SceUID th = sceKernelCreateThread("pes5_profil", sampler, 64, 16 << 10, 0, 0, NULL);
-    if (th >= 0 && sceKernelStartThread(th, 0, NULL) >= 0)
-        host_log("Profileur : échantillonnage du thread du jeu (profil.txt toutes les 10 s)");
-    else
-        host_log("*** Profileur : thread impossible à créer");
+    s_game_cpu = game_cpu;
+    s_game_thread = sceKernelGetThreadId();
+    s_sampler = sceKernelCreateThread("pmw2_profile", sample_game, 0x10000100, 16 << 10, 0, 0, NULL);
+    if (s_sampler >= 0) {
+        __atomic_store_n(&s_sampling, 1, __ATOMIC_RELEASE);
+        if (sceKernelStartThread(s_sampler, 0, NULL) >= 0) {
+            host_log("[CPU profile] enabled; per-function samples in journal.txt every 5 s");
+            return;
+        }
+        __atomic_store_n(&s_sampling, 0, __ATOMIC_RELEASE);
+        sceKernelDeleteThread(s_sampler);
+        s_sampler = -1;
+    }
+    host_log("[CPU profile] could not start sampler; no function timings");
+}
+
+void host_profile_stop(void) {
+    if (s_sampler < 0) return;
+    __atomic_store_n(&s_sampling, 0, __ATOMIC_RELEASE);
+    sceKernelWaitThreadEnd(s_sampler, NULL, NULL);
+    sceKernelDeleteThread(s_sampler);
+    s_sampler = -1;
 }
 #else
 void host_profile_start(void *game_cpu) { (void)game_cpu; }
+void host_profile_stop(void) {}
 #endif

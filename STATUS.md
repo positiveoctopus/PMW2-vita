@@ -81,6 +81,10 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
+- Build di profilazione opzionale (`PROFILE=1`): produce nel journal ogni 5 secondi le 12 funzioni
+  più campionate mentre il thread di gioco risulta in esecuzione. Il rapporto indica l'intervallo
+  di fotogrammi e quanti campioni sono stati scartati. Compilazione dei componenti ARM e test
+  delle marcature dopo le chiamate verificati. La raccolta in Forest 1A rimane da provare su Vita.
 - Build test 16: 14 modifiche widescreen applicate, 10.143 funzioni tradotte, `0x0042C9F0` presente
   nella tabella delle chiamate e nel binario ARM collegato. Integrità VPK e ID `PMW200001` verificati.
 - La bozza locale per le chiamate indirette con prefisso `notrack` passa il test di regressione sul PC.

@@ -115,7 +115,8 @@ def main(src, out_dir):
             lines.append(f'_Static_assert(sizeof({ctype}) == {size}, "taille de {ctype}");')
     if count < 30 or not found_ptr:
         sys.exit(f"modèle inattendu : {count} registres, XBOX_PTR {'trouvé' if found_ptr else 'absent'}")
-    size = (offset + 63) & ~63
+    profile_offset = (offset + 3) & ~3
+    size = (profile_offset + 4 + 63) & ~63
     text = "\n".join(lines) + "\n"
     if ROUND24_OLD not in text:
         sys.exit("modèle inattendu : recomp_fp_round24 introuvable")
@@ -134,6 +135,10 @@ def main(src, out_dir):
         "#ifndef RECOMP_CPU_REG_H\n#define RECOMP_CPU_REG_H\n"
         "#define HOST_CPU_IN_REG 1\n"
         f"#define RECOMP_CPU_SIZE {size}\n"
+        "#ifdef PMW2_PROFILE\n"
+        f"#define HOST_PROFILE_SLOT(cpu) ((unsigned int *)((cpu) + {profile_offset}))\n"
+        "#define HOST_PROFILE_MARK(va) __atomic_store_n(HOST_PROFILE_SLOT(recomp_cpu_base), (va), __ATOMIC_RELAXED)\n"
+        "#endif\n"
         'register char *recomp_cpu_base __asm__("r10");   /* registres x86 du thread */\n'
         'register char *recomp_mem_base __asm__("r9");    /* mémoire du jeu */\n'
         "#endif\n", encoding="utf-8", newline="\n")
