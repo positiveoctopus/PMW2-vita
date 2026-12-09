@@ -92,8 +92,9 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   stampa e arresto del campionatore. Raccolta e costo della profilazione da misurare su Vita.
 - Build test 16: 14 modifiche widescreen applicate, 10.143 funzioni tradotte, `0x0042C9F0` presente
   nella tabella delle chiamate e nel binario ARM collegato. Integrità VPK e ID `PMW200001` verificati.
-- La bozza locale per le chiamate indirette con prefisso `notrack` passa il test di regressione sul PC.
-  Build dedicata sospesa per dare priorità alle prestazioni.
+- Traduzione delle chiamate e dei salti indiretti con prefisso `notrack`: il test di regressione
+  verifica operando e indirizzo di ritorno. Tutte le 13 chiamate osservate in patch.dll sono
+  tradotte, inclusa `0x011017EE`. Il superamento del punto di chiusura resta da provare sulla Vita.
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
   runtime C, l'init di patch.dll (pool di 25 MB) e WinMain fino a Direct3DCreate9. 210/210 import dell'exe e 49/49 di
   patch.dll hanno un'implementazione (molte provvisorie: Bink disattivato, finestre di dialogo annullate).

@@ -86,9 +86,10 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   On Vita, Test 16 went past the Test 15 stop in Forest 1A. It later exited at `0x011017EE`
   on an unimplemented `notrack call` in patch.dll, after the last logged sample at frame 4265
   (16.2 FPS; game 61.6 ms, rendering 54.1 ms, flip/GPU wait 0.3 ms).
-  A local draft normalizes CET-prefixed indirect branches; its host return-address checks pass.
-  The owner redirected work to performance before further compatibility fixes. The draft is in
-  the local stash and the crash-fix VPK build is paused.
+  The translator now treats CET-prefixed indirect calls and jumps as ordinary branches while
+  retaining the original instruction size. The host regression verifies the original memory
+  operand and the return address. All 13 observed prefixed calls in patch.dll are translated,
+  including the one at `0x011017EE`. The Vita run past that point remains to be checked.
 - Use Test 16 as the baseline for performance comparisons in Forest 1A before the stop. Across
   30 reports (frames 3508–4265), median FPS was 12.3, game time 78.1 ms including 0.05 ms
   waiting for the renderer, draw time 66.6 ms, vertex preparation/lighting 39.1 ms, and flip/GPU wait
@@ -125,7 +126,7 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
      with the current CPU path. Compare frame times and rendering on the same route.
   3. If vertex conversion still dominates the renderer, measure spreading it across the remaining cores.
   4. Evaluate translator/compiler tuning against the same baseline.
-  Keep compatibility work paused unless a stop prevents collecting a comparable performance sample.
+  Address reproducible blockers after checking the optimization, as requested by the owner.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
 - Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,

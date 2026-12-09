@@ -25,6 +25,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from tools.recomp.disasm import Disassembler  # noqa: E402
 from tools.recomp.lifter import Lifter  # noqa: E402
 from tools.recomp.translator import _fixup_icall_esp_save  # noqa: E402
 
@@ -69,6 +70,19 @@ def test_indirect_call_pushes_following_address():
                  address=0x00130000, size=2, call_target=None)
     out = "\n".join(Lifter().lift_instruction(insn))
     assert "PUSH32(esp, 0x00130002u);" in out, out
+    assert "RECOMP_ICALL_SAFE_AT(" in out, out
+
+
+def test_notrack_indirect_call_keeps_the_prefix_in_the_return_address():
+    code = bytes.fromhex("3e ff 50 24")
+    start = 0x00130000
+    decoder = Disassembler()
+    insn, = decoder.disassemble_function(code, start, start + len(code))
+    scanned, = decoder.scan_function(code, start, start + len(code))
+    assert insn.is_call and scanned.is_call
+    out = "\n".join(Lifter().lift_instruction(insn))
+    assert "MEM32(eax + 0x24)" in out, out
+    assert "PUSH32(esp, 0x00130004u);" in out, out
     assert "RECOMP_ICALL_SAFE_AT(" in out, out
 
 

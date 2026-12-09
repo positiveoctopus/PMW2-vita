@@ -14,6 +14,11 @@ from capstone import Cs, CS_ARCH_X86, CS_MODE_32, CS_OP_IMM, CS_OP_MEM
 # block like any other conditional jump, but they need their own lifting.
 LOOP_JUMPS = frozenset({"loop", "loope", "loopne"})
 
+# Capstone prints the x86 CET prefix as part of the mnemonic. Lower these
+# through the usual indirect branch path and retain their original byte size.
+_BRANCH_MNEMONICS = {"notrack call": "call", "notrack jmp": "jmp"}
+
+
 # x86 conditional jump mnemonics
 COND_JUMPS = frozenset({
     "jo", "jno", "jb", "jnb", "jae", "je", "jz", "jne", "jnz",
@@ -195,10 +200,11 @@ class Disassembler:
 
     def _decode_instruction(self, cs_insn):
         """Convert one Capstone instruction into the translator model."""
+        mnemonic = cs_insn.mnemonic
         insn = Instruction(
             address=cs_insn.address,
             size=cs_insn.size,
-            mnemonic=cs_insn.mnemonic,
+            mnemonic=_BRANCH_MNEMONICS.get(mnemonic, mnemonic),
             op_str=cs_insn.op_str,
             bytes_hex=cs_insn.bytes.hex(),
             groups=tuple(cs_insn.groups),
@@ -297,7 +303,8 @@ class Disassembler:
         out = []
         for address, length, mnemonic, op_str in self._lite.disasm_lite(
                 raw_bytes[:size], start_va):
-            insn = Instruction(address=address, size=length, mnemonic=mnemonic,
+            insn = Instruction(address=address, size=length,
+                               mnemonic=_BRANCH_MNEMONICS.get(mnemonic, mnemonic),
                                op_str=op_str, bytes_hex="")
             if (insn.is_call or insn.is_branch) and op_str.startswith("0x"):
                 if insn.is_call:
