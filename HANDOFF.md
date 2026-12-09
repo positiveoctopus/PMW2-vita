@@ -118,6 +118,15 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   for lighting and skinning, plus optional compiler PGO and native overrides. Study the
   technique while retaining PMW2's own D3D9 material and light rules.
   [UG1VITA source at 5536734](https://github.com/NDRWhun/UG1VITA/tree/5536734)
+- UG1VITA's MIT-licensed `multiplyFast` is adapted to the PMW2 render path, checking FPSCR
+  before selecting NEON and using VFP in other modes. Lighting and off-screen culling now
+  share the world-view matrix within a draw. Cortex-A9 emulation matched the old ARM output
+  bit for bit for 832 matrix pairs in each of three FPSCR modes, including floating-point
+  edge values. In the NEON mode the isolated product used 86 ARM instructions vs 269;
+  in the other modes it used 273. This is an instruction count, not Vita timing. The
+  524,288 synthetic host vertex outputs also matched Test 17 bit for bit. ARM build and
+  VPK verified in the cloud. The NEON path's activation and gain need a Vita run.
+  Candidate VPK SHA-256: `84251d48a20d169b7425b9d5fb8cd4d70d9f8d9e00cc9b9f2eaee9dba8f046a1`. The two prior VPKs are preserved.
 - Test 17 combines the CPU lighting pass and prefixed-call fix in a normal build
   (`PROFILE=0`). Clean disassembly reproduces the previous function, label and cross-reference
   tables. Verified the linked ARM build and VPK integrity; it contains the same flat game

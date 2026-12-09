@@ -81,6 +81,11 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
+- Adattata da UG1VITA la moltiplicazione delle matrici con NEON, attiva con modalità
+  floating point compatibile. Lo scarto fuori schermo e l'illuminazione riusano la
+  stessa matrice mondo-vista. Verificati output identici per 2.496 prodotti in
+  emulazione ARM, 524.288 vertici in test su PC e integrità del VPK candidato.
+  Attivazione del ramo NEON, FPS, RAM e VMEM da misurare su Vita.
 - Test 17: build Vita con l'ottimizzazione dell'illuminazione CPU e le chiamate indirette corrette.
   Collegamento ARM, integrità VPK e ID `PMW200001` verificati. Funzioni, etichette e riferimenti
   della nuova analisi coincidono con il test 16. Prova e misure sulla Vita ancora da fare.

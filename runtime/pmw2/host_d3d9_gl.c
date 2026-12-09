@@ -14,6 +14,10 @@
 #include <stddef.h>
 #include <stdlib.h>
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 #ifdef __vita__
 #define CUBE_ENABLE(f) ((void)0)                         /* vitaGL: glEnable/glDisable(GL_TEXTURE_CUBE_MAP) is GL_INVALID_ENUM */
 #else
@@ -408,18 +412,38 @@ static uint32_t s_idx_cap;
  * D3D's (materials kept with the immediate-mode vertex state, colour-material rules) and drew the game's lit
  * models black on the Vita; computing D3D's own equation here gives the same picture on every GPU.
  * Done in view space: P = pos * World * View, N = normal * (World * View), lights moved to view space. */
-static void mat_mul(const float *a, const float *b, float *o) {    /* o = a * b (row-vector convention) */
+/* Row-vector matrix product, with non-overlapping inputs and output.
+ * The NEON path and FPSCR check are adapted from UG1VITA's multiplyFast. */
+static void mat_mul(const float *a, const float *b, float *out) {
+#if defined(__ARM_NEON)
+    uint32_t fpscr;
+    __asm__ volatile ("vmrs %0, fpscr" : "=r"(fpscr));
+    /* NEON flushes subnormals, uses the default NaN and rounds to nearest. */
+    const uint32_t modes = 0x03c00000u, run_fast = 0x03000000u;
+    if ((fpscr & modes) == run_fast) {
+        const float32x4_t b0 = vld1q_f32(b), b1 = vld1q_f32(b + 4);
+        const float32x4_t b2 = vld1q_f32(b + 8), b3 = vld1q_f32(b + 12);
+        for (int i = 0; i < 4; i++) {
+            const float *row = a + 4 * i;
+            float32x4_t sum = vmulq_n_f32(b0, row[0]);
+            sum = vaddq_f32(sum, vmulq_n_f32(b1, row[1]));
+            sum = vaddq_f32(sum, vmulq_n_f32(b2, row[2]));
+            sum = vaddq_f32(sum, vmulq_n_f32(b3, row[3]));
+            vst1q_f32(out + 4 * i, sum);
+        }
+        return;
+    }
+#endif
     for (int r = 0; r < 4; r++)
         for (int c = 0; c < 4; c++)
-            o[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c];
+            out[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c];
 }
 static inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static inline void rgba_f(uint32_t c, float o[4]) { o[0] = (c & 255) / 255.0f; o[1] = ((c >> 8) & 255) / 255.0f; o[2] = ((c >> 16) & 255) / 255.0f; o[3] = (c >> 24) / 255.0f; }
 typedef struct { int type; float pos[3], dir[3], dif[4], spe[4], amb[4], range, falloff, a0, a1, a2, cos_th, cos_ph; } LightV;
-static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_t n, int has_c0, int has_c1) {
+static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_t n,
+                           int has_c0, int has_c1, const float *WV) {
     const uint32_t *rs = R->rs;
-    float WV[16];
-    mat_mul(R->world, R->view, WV);
     const float *V = R->view;
     LightV L[8];
     int nl = 0;
@@ -899,14 +923,16 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     /* Off-screen culling: the box around the vertices, projected; when all 8 corners are outside the same side of
      * the view, nothing of the draw can show. In PMW2's levels over half of the draws are off screen (journal 9),
      * and skipping them saves their conversion, CPU lighting and submission. */
+    int lit = !L.rhw && R->rs[137] && L.a[A_NORMAL].present;
+    float WV[16];
+    if (lit || (!L.rhw && count >= 4)) mat_mul(R->world, R->view, WV);
     if (!L.rhw && count >= 4) {
         float mn[3] = {s_vtx[0].pos[0], s_vtx[0].pos[1], s_vtx[0].pos[2]}, mx[3] = {mn[0], mn[1], mn[2]};
         for (uint32_t i = 1; i < count; i++) {
             const float *q = s_vtx[i].pos;
             for (int k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
         }
-        float WV[16], M[16];
-        mat_mul(R->world, R->view, WV);
+        float M[16];
         mat_mul(WV, R->proj, M);
         uint32_t all_out = 63;
         for (int c = 0; c < 8 && all_out; c++) {
@@ -925,7 +951,6 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         if (a->present) conv_tex(s_vtx, t, SRC(a), sstride[a->stream], count, a->type);
         else for (uint32_t i = 0; i < count; i++) { s_vtx[i].t[t][0] = 0; s_vtx[i].t[t][1] = 0; }
     }
-    int lit = !L.rhw && R->rs[137] && L.a[A_NORMAL].present;
     {   /* CPU visibility check (journal "where they land"): every 16th frame only */
         extern volatile uint32_t g_host_frames;
         if ((g_host_frames & 15) == 0) clip_check((const float (*)[4])s_vtx[0].pos, sizeof(CV), count, L.rhw);
@@ -941,7 +966,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         }
         int has_c1 = L.a[A_COLOR1].present;
         if (has_c1) { a = &L.a[A_COLOR1]; conv_color(s_c1, 1, SRC(a), sstride[a->stream], count, a->type); }
-        light_vertices(s_vtx, s_nrm, s_c1, count, L.a[A_COLOR0].present, has_c1);
+        light_vertices(s_vtx, s_nrm, s_c1, count, L.a[A_COLOR0].present, has_c1, WV);
         lit = 0;
     }
 #undef SRC
