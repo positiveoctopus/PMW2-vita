@@ -96,6 +96,9 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   Collect the profile while playing the known Forest 1A route before the Test 16 stop.
   Use the sample ranking to choose what to optimize. Use a normal build for the FPS
   comparison, since the sampling and function markers have overhead.
+  Cloud build and package verified with title ID `PMW200001`, the Test 16 flat image and
+  linked profiler. VPK SHA-256: `45e44a876b7a0911d4ade6fd4d8cc3c95751980dbc5095e9249f3726482720b8`.
+  Sampler output and overhead still need the manual Vita run.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
 - Performance plan after Test 16:
