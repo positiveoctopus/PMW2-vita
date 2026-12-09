@@ -73,12 +73,13 @@ static inline void sh_active(int u) { if (S.active != u) { S.active = u; glActiv
 
 /* Where the draw lands, computed on the CPU from the D3D matrices (pos * World * View * Proj, D3D clip
  * rules: -w<=x,y<=w, 0<=z<=w). Tells "the geometry is off screen" apart from "the GPU path loses it". */
-static void clip_check(const float (*pos)[4], uint32_t stride_f, uint32_t n, int rhw) {
+static void clip_check(const uint8_t *pos, uint32_t stride, uint32_t n, int rhw) {
     int inside = 0, behind = 1;
     uint32_t step = n > 32 ? n / 32 : 1;
     const float *W = R->world, *V = R->view, *P = R->proj;
     for (uint32_t i = 0; i < n; i += step) {
-        const float *v = (const float *)((const char *)pos + (size_t)i * stride_f);
+        float v[3];
+        memcpy(v, pos + (size_t)i * stride, sizeof v);
         float c[4];
         if (rhw) {
             float X = (float)R->viewport[0], Y = (float)R->viewport[1], Wd = (float)R->viewport[2], H = (float)R->viewport[3];
@@ -868,9 +869,10 @@ static GLenum prim_mode(uint32_t type, uint32_t count, uint32_t *nverts) {
 
 /* vbase: guest address of vertex 0 of stream 0 (and stride), for UP draws; otherwise the stream bindings */
 uint64_t g_gl_draw_ticks;   /* render thread: time executing draws and clears */
-uint64_t g_gl_t[3];         /* inside the renderer: vertices (read + light), GL state, vertex submit + draw */
+uint64_t g_gl_t[D3D_GL_TIMINGS];
+static uint64_t s_gl_t[D3D_GL_TIMINGS];
 static uint64_t s_tmark;
-#define TMARK(i) do { uint64_t n_ = host_os_perf_counter(); g_gl_t[i] += n_ - s_tmark; s_tmark = n_; } while (0)
+#define TMARK(i) do { uint64_t n_ = host_os_perf_counter(); s_gl_t[i] += n_ - s_tmark; s_tmark = n_; } while (0)
 /* ---- vertex conversion ----
  * PMW2 rewrites nearly every vertex buffer each frame (all are D3DUSAGE_DYNAMIC; a cache of converted buffers
  * got no hits), so every draw is converted. Kept cheap: one compact interleaved vertex (32 bytes), converted
@@ -1010,7 +1012,14 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     }
 #define SRC(a) (base + c->soff[(a)->stream] + (a)->offset)
     const Attr *a = &L.a[A_POS];
-    conv_pos(s_vtx, SRC(a), sstride[a->stream], count, a->type);
+    const uint8_t *positions = SRC(a);
+    uint32_t position_stride = sstride[a->stream], position_type = a->type;
+    int positions_ready = position_type != 2 && position_type != 3;
+    if (positions_ready) {
+        conv_pos(s_vtx, positions, position_stride, count, position_type);
+        positions = (const uint8_t *)s_vtx;
+    }
+    uint32_t bounds_stride = positions_ready ? sizeof(CV) : position_stride;
     /* Off-screen culling: the box around the vertices, projected; when all 8 corners are outside the same side of
      * the view, nothing of the draw can show. In PMW2's levels over half of the draws are off screen (journal 9),
      * and skipping them saves their conversion, CPU lighting and submission. */
@@ -1018,9 +1027,13 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     float WV[16];
     if (lit || (!L.rhw && count >= 4)) mat_mul(R->world, R->view, WV);
     if (!L.rhw && count >= 4) {
-        float mn[3] = {s_vtx[0].pos[0], s_vtx[0].pos[1], s_vtx[0].pos[2]}, mx[3] = {mn[0], mn[1], mn[2]};
-        for (uint32_t i = 1; i < count; i++) {
-            const float *q = s_vtx[i].pos;
+        float mn[3], mx[3];
+        memcpy(mn, positions, sizeof mn);
+        memcpy(mx, mn, sizeof mx);
+        const uint8_t *vertex = positions + bounds_stride;
+        for (uint32_t i = 1; i < count; i++, vertex += bounds_stride) {
+            float q[3];
+            memcpy(q, vertex, sizeof q);
             for (int k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
         }
         float M[16];
@@ -1032,6 +1045,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
             uint32_t o = (v[0] < -v[3]) | (v[0] > v[3]) << 1 | (v[1] < -v[3]) << 2 | (v[1] > v[3]) << 3 | (v[2] < 0) << 4 | (v[2] > v[3]) << 5;
             all_out &= o;
         }
+        TMARK(D3D_GL_VISIBILITY);
         if (all_out) { g_gl_dbg[8]++; return; }
     }
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
@@ -1064,6 +1078,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     }
     if (!native_data) {
 #endif
+    if (!positions_ready) conv_pos(s_vtx, positions, position_stride, count, position_type);
     a = &L.a[A_COLOR0];
     if (a->present) conv_color(&s_vtx[0].c0, sizeof(CV) / 4, SRC(a), sstride[a->stream], count, a->type);
     else for (uint32_t i = 0; i < count; i++) s_vtx[i].c0 = 0xFFFFFFFFu;
@@ -1077,7 +1092,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 #endif
     {   /* CPU visibility check (journal "where they land"): every 16th frame only */
         extern volatile uint32_t g_host_frames;
-        if ((g_host_frames & 15) == 0) clip_check((const float (*)[4])s_vtx[0].pos, sizeof(CV), count, L.rhw);
+        if ((g_host_frames & 15) == 0) clip_check(positions, bounds_stride, count, L.rhw);
     }
     g_gl_dbg[5] += lit;
     int lit_draw = lit;
@@ -1114,7 +1129,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 #endif
     }
 #undef SRC
-    TMARK(0);
+    TMARK(D3D_GL_VERTICES);
     g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[7] += indexed;
     apply_viewport();
     apply_state(0, L.a[A_COLOR0].present);  /* lighting is computed by the chosen vertex path */
@@ -1173,7 +1188,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
             }
         }
     }
-    TMARK(1);
+    TMARK(D3D_GL_STATE);
     const char *vbase = (const char *)s_vtx;
 #ifdef __vita__
     void *gv = NULL;
@@ -1249,7 +1264,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 #endif
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 #endif
-    TMARK(2);
+    TMARK(D3D_GL_SUBMIT);
 }
 
 /* ---- render thread ----
@@ -1273,7 +1288,6 @@ typedef struct {
 } Arena;
 static Arena s_arena[2];
 static int s_rec, s_exec;                 /* arena the game records into, arena the render thread executes */
-static RState s_last_state;
 static int s_threaded = -1;
 static volatile int s_busy;
 static HostEvent *s_go, *s_done;
@@ -1342,21 +1356,30 @@ static uint32_t rec_buffer(const D3DRes *buffer, uint32_t address, uint32_t byte
     return payload;
 }
 static uint32_t rec_state(void) {
-    RState st;
-    memcpy(st.rs, g_d3d.rs, sizeof st.rs);
-    memcpy(st.ss, g_d3d.ss, sizeof st.ss);
-    memcpy(st.tss, g_d3d.tss, sizeof st.tss);
-    memcpy(st.tex, g_d3d.tex, sizeof st.tex);
-    memcpy(st.view, g_d3d.xf[2], 64); memcpy(st.proj, g_d3d.xf[3], 64); memcpy(st.world, g_d3d.xf[256], 64);
-    memcpy(st.viewport, g_d3d.viewport, sizeof st.viewport);
-    memcpy(st.scissor, g_d3d.scissor, sizeof st.scissor);
-    memcpy(st.material, g_d3d.material, sizeof st.material);
-    memcpy(st.light, g_d3d.light, sizeof st.light);
-    memcpy(st.light_on, g_d3d.light_on, sizeof st.light_on);
     Arena *a = &s_arena[s_rec];
-    if (a->state && !memcmp(&st, &s_last_state, sizeof st)) return a->state;
-    s_last_state = st;
-    a->state = rec_data(&st, sizeof st);
+    const RState *previous = (const RState *)(a->buf + a->state);
+#define STATE_FIELDS(F) \
+    F(rs, g_d3d.rs) \
+    F(ss, g_d3d.ss) \
+    F(tss, g_d3d.tss) \
+    F(tex, g_d3d.tex) \
+    F(view, g_d3d.xf[2]) \
+    F(proj, g_d3d.xf[3]) \
+    F(world, g_d3d.xf[256]) \
+    F(viewport, g_d3d.viewport) \
+    F(scissor, g_d3d.scissor) \
+    F(material, g_d3d.material) \
+    F(light, g_d3d.light) \
+    F(light_on, g_d3d.light_on)
+#define SAME(field, source) && !memcmp(previous->field, source, sizeof previous->field)
+    if (a->state STATE_FIELDS(SAME)) return a->state;
+#undef SAME
+    a->state = arena_reserve(CMD_DATA, sizeof(RState)) + sizeof(CmdHdr);
+    RState *state = (RState *)(a->buf + a->state);
+#define COPY(field, source) memcpy(state->field, source, sizeof state->field);
+    STATE_FIELDS(COPY)
+#undef COPY
+#undef STATE_FIELDS
     return a->state;
 }
 
@@ -1509,6 +1532,10 @@ static void exec_arena(Arena *a) {
             d3d_gl_apply_gamma();
             d3d_gl_frame_check(present->frame);
             uint32_t input_to_submit = present->jump_sample ? host_os_ticks_ms() - present->jump_sample : 0;
+            for (int i = 0; i < D3D_GL_TIMINGS; i++) {
+                __atomic_fetch_add(&g_gl_t[i], s_gl_t[i], __ATOMIC_RELAXED);
+                s_gl_t[i] = 0;
+            }
             host_gfx_present();
             if (present->jump_sample)
                 host_log("  input: Cross sample to swap submission, frame %u: %u ms", present->frame + 1u,

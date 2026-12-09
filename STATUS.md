@@ -94,6 +94,11 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   registrato attività del gioco durante le attese, seguite dalla ripresa del rendering.
 
 ## Verificato solo nel cloud
+- Il thread di gioco riusa lo stato Direct3D già registrato senza ricopiarlo se
+  coincide. Il renderer legge le posizioni alla sorgente per la visibilità e
+  salta la conversione CPU per i disegni nativi GPU e per le mesh scartate.
+  Il journal distingue i due costi. Test differenziali e avvio di Forest 1 su
+  Linux passati. Tempi su Vita da misurare.
 - Build prestazioni, input e caricamenti. Il renderer anticipa il primo blocco di comandi
   quando è libero e riusa le copie valide di vertici e indici nella stessa lista. I campioni
   recenti del pad conservano le pressioni brevi fino al prossimo aggiornamento del gioco.

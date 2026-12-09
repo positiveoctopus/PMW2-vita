@@ -674,10 +674,11 @@ static void dv_Present(void) {
                        game > rd && game > sw ? "CPU-bound: game code" : rd > sw ? "CPU-bound: renderer" : "GPU-bound or vblank wait");
           }
           g_gl_swap_ticks = 0; g_gl_wait_ticks = 0;
-          extern uint64_t g_gl_t[3];
-          host_log("    renderer: vertices %.1f ms, GL state + texcoords %.1f ms, submit+draw %.1f ms",
-                   (double)g_gl_t[0] * ms, (double)g_gl_t[1] * ms, (double)g_gl_t[2] * ms);
-          memset(g_gl_t, 0, sizeof g_gl_t);
+          double stages[D3D_GL_TIMINGS];
+          for (int i = 0; i < D3D_GL_TIMINGS; i++)
+              stages[i] = (double)__atomic_exchange_n(&g_gl_t[i], 0, __ATOMIC_RELAXED) * ms;
+          host_log("    renderer: vertices %.1f ms, GL state + texcoords %.1f ms, submit+draw %.1f ms, visibility %.1f ms",
+                   stages[D3D_GL_VERTICES], stages[D3D_GL_STATE], stages[D3D_GL_SUBMIT], stages[D3D_GL_VISIBILITY]);
           g_gl_draw_ticks = 0; s_swap_ticks = 0; }
         extern uint64_t g_gl_snapshot_saved;
         if (g_gl_snapshot_saved)

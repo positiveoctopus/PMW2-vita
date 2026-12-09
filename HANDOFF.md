@@ -293,3 +293,26 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
 ## Stable submission VPK
 
 Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba302c903fc895d77bf0c6679614859730754413fee08ebf75`. ARM build, archive, title ID and flat image verified. The previous performance package is retained for rollback.
+
+## Game thread and renderer optimization
+
+- The retained Linux game-thread profile for frames 2250–2900 has 573 samples.
+  After the two already optimized x87 transforms, the main remaining named samples
+  include draw recording (46, 8.0%), translated function `0x00560540` (36, 6.3%) and
+  Direct3D state recording (14, 2.4%). This is a Linux baseline. Use the Vita profile
+  to identify the current guest hotspots before changing those functions.
+- State recording now compares the live fields directly with the immutable state in
+  the current command list. It copies into the list only on a change and removes
+  the intermediate copy. 16,000 differential calls matched snapshot contents,
+  reuse decisions and command-arena offsets.
+- Visibility reads FLOAT3/FLOAT4 positions directly from the immutable command
+  data. Native GPU draws and rejected meshes skip conversion to the CPU vertex
+  format. The CPU and other format fallbacks are retained. The Linux smoke test
+  reached Forest 1 with no GL errors. An isolated differential check matched 4,096
+  diagnostic visibility classifications with unaligned source positions. The journal
+  separately reports `visibility` and remaining `vertices` time, including the
+  visibility work for rejected draws.
+- Normal ARM package `PMW2-renderer-opt.vpk`, SHA-256
+  `3871329e6c280f4537c2c76a00fca7bae79009d1f505b75b7f8e70cc428dc77a`.
+  Verified archive, title ID and flat image. The stable rollback remains
+  `PMW2-fps-input-loading-stable.vpk`. New FPS and timings remain unmeasured on Vita.

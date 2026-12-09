@@ -8,6 +8,8 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #endif
+enum { D3D_GL_VERTICES, D3D_GL_STATE, D3D_GL_SUBMIT, D3D_GL_VISIBILITY, D3D_GL_TIMINGS };
+extern uint64_t g_gl_t[D3D_GL_TIMINGS];
 void d3d_gl_init(int w, int h);
 void d3d_gl_set_targets(void);
 void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z, uint32_t stencil);
