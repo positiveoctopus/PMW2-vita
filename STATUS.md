@@ -71,11 +71,14 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    Prova 15 (Vita): il journal conferma il renderer sul secondo core e il caricamento di Forest 1 e Forest 1A.
    Dopo il fotogramma 2896, il runtime ha registrato la chiamata alla funzione non tradotta `0x0042C9F0`
    e ha chiuso il processo, tornando alla Home senza dump. Indirizzo aggiunto a `tools/pmw2/seeds.txt`.
-   In attesa della nuova build e di una prova oltre quel punto. Nei campioni finali del livello: circa 10–17 FPS.
+   La prova su Vita oltre quel punto è ancora da fare con il VPK del test 16. Nei campioni finali del livello: circa 10–17 FPS.
    Al fotogramma 2896: gioco 62,8 ms, renderer 60,7 ms, attesa flip/GPU 0,3 ms. RAM e VMEM di picco
    non misurate.
 
 ## Verificato solo nel cloud
+- Build test 16: 14 modifiche widescreen applicate, 10.143 funzioni tradotte, `0x0042C9F0` presente
+  nella tabella delle chiamate e nel binario ARM collegato. Integrità VPK e ID `PMW200001` verificati.
+  In attesa di prova su Vita in Forest 1A.
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
   runtime C, l'init di patch.dll (pool di 25 MB) e WinMain fino a Direct3DCreate9. 210/210 import dell'exe e 49/49 di
   patch.dll hanno un'implementazione (molte provvisorie: Bink disattivato, finestre di dialogo annullate).

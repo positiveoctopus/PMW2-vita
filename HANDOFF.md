@@ -71,9 +71,15 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
 - Test 15 (Vita journal): the second render thread stayed enabled and the game passed the previous
   loading failure, reaching Forest 1 and later Forest 1A. At frame 2896 the runtime logged a missing
   indirect target at `0x0042C9F0` and exited through `sceKernelExitProcess`, returning to LiveArea without a dump.
-  Added the observed address to `tools/pmw2/seeds.txt`. A full guest rebuild from the owner's PC files is pending.
-  The next Vita test should replay Forest 1A past this point before comparing graphics optimizations.
-  Late level samples were about 10–17 FPS, with both the game and render threads exceeding the 33.3 ms
+  Added the observed address to `tools/pmw2/seeds.txt`.
+- Test 16 (cloud build): rebuilt from the owner's uploaded PC executable, patch DLL and widescreen
+  executable. The base executable and patch DLL hashes match the earlier inputs in `STATUS.md`; the
+  widescreen patch applied 14 byte runs. Translated 10,143 functions and verified `sub_0042C9F0` is in
+  the dispatch table and linked ARM ELF. VPK zip integrity and title ID `PMW200001` verified.
+  VPK SHA-256: `684620314a70accd85a9eec5df03d4f2c78b1efca9503ba826b522e1d0a5f6cc`.
+  The Vita bridge is unpaired. The next Vita test should replay Forest 1A past the Test 15 exit
+  before comparing graphics optimizations.
+  In Test 15, late level samples were about 10–17 FPS, with both the game and render threads exceeding the 33.3 ms
   budget. The journal's ~0.3 ms flip/GPU wait is not a GPU execution timestamp.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
