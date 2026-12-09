@@ -1264,7 +1264,7 @@ typedef struct { CmdHdr h; uint32_t frame, jump_sample; } CmdPresent;
 uint32_t pmw2_jump_sample(uint32_t frame);
 typedef struct { CmdHdr h; int32_t i; D3DRes r; uint32_t off[6 * D3D_MAX_LEVELS]; } CmdTex;
 static uint32_t s_tex_sent[D3D_MAX_RES], s_tex_obj[D3D_MAX_RES];   /* game side: texture version already sent */
-enum { BUFFER_COPIES = 64, EARLY_DRAW_BYTES = 256 << 10 };
+enum { BUFFER_COPIES = 64 };
 typedef struct { uint32_t object, version, address, bytes, payload; } BufferCopy;
 typedef struct {
     uint8_t *buf;
@@ -1276,14 +1276,12 @@ static int s_rec, s_exec;                 /* arena the game records into, arena 
 static RState s_last_state;
 static int s_threaded = -1;
 static volatile int s_busy;
-static int s_sent_draws_early, s_late_submit;
 static HostEvent *s_go, *s_done;
 #ifdef __vita__
 static uint32_t s_rendered_frame;
 #endif
 uint64_t g_gl_swap_ticks, g_gl_wait_ticks;  /* render thread: flip; game thread: waiting for the renderer */
 uint64_t g_gl_snapshot_saved;
-uint32_t g_gl_early_lists;
 int g_gl_thread_on;
 
 static void handoff(void);
@@ -1481,14 +1479,7 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     uint32_t o = arena_reserve(CMD_DRAW, sizeof c - sizeof(CmdHdr));
     c.h.type = CMD_DRAW; c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
-    /* Start the current frame as soon as the renderer is free and the first
-     * chunk is ready. This handoff never waits on the previous chunk. */
-    if (s_threaded > 0 && !s_late_submit && !s_sent_draws_early &&
-        s_arena[s_rec].len >= EARLY_DRAW_BYTES && !__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) {
-        s_sent_draws_early = 1;
-        g_gl_early_lists++;
-        handoff();
-    }
+
 }
 
 static void exec_arena(Arena *a) {
@@ -1591,8 +1582,6 @@ void d3d_gl_present(uint32_t frame) {
         int dir; int64_t sz;
         host_os_data_path("nothread", path, sizeof path);
         s_threaded = !getenv("PMW2_NOTHREAD") && host_os_stat(path, &dir, &sz) != 0;
-        host_os_data_path("late_submit", path, sizeof path);
-        s_late_submit = getenv("PMW2_LATE_SUBMIT") || host_os_stat(path, &dir, &sz) == 0;
         if (s_threaded) {
             s_go = host_os_event_create();
             s_done = host_os_event_create();
@@ -1607,7 +1596,6 @@ void d3d_gl_present(uint32_t frame) {
     c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
     handoff();
-    s_sent_draws_early = 0;
 }
 
 uint64_t d3d_gl_upload_bytes(void) { uint64_t b = s_upload_bytes; s_upload_bytes = 0; return b; }

@@ -4,6 +4,10 @@ Target: 30 FPS bloccati (vblank), CPU 444 MHz / GPU 166 MHz (nessun overclock; W
 RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct3D 9 sopra vitaGL.
 
 ## Verificato sulla Vita (journal inviati dall'utente)
+- Forest 1A, VPK prestazioni del 9 dicembre. Con `late_submit`, la mediana sale da
+  12,05 a 14,6 FPS e l'attesa mediana del renderer scende da 14,9 a 0,0 ms.
+  L'invio a fine fotogramma è ora predefinito nel sorgente. Restano 68,2 ms sul
+  thread di gioco e 51,8 ms sul renderer nella prova su Vita.
 - Prova 1: crash per accesso float non allineato (0x556992) -> accessi MEMF/MEMD/SMEM64 "packed". Corretto.
 - Prova 2: nessun crash. Il gioco carica, anima il modello di Pac-Man (eventi "footstep") e gira a 30 fps
   stabili (56 disegni/fotogramma) dopo ~2 minuti di caricamento. Schermo nero: era ancora nella fase di

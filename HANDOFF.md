@@ -272,9 +272,24 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   preview on port 3000 serves the candidate and the three rollback packages above. The
   response bodies matched the original files locally. The preview needs an active Cloud
   environment and the session's authenticated access.
+- Vita comparison on the same performance VPK with and without `late_submit`. In the first
+  1,324-frame Forest 1A window after the main load, median throughput rose from 12.05 to
+  14.6 FPS with early submission off (previous GPU/x87 build: 14.4 FPS in the same window).
+  Median game-thread renderer wait fell from 14.9 ms to 0.0 ms. Median game time was
+  68.2 ms and renderer draw time was 51.8 ms with early submission off. The sampled
+  routes differ. The normal renderer now submits at Present, with the existing arena
+  capacity safeguard. Removed the experimental early submission and its diagnostic.
+  The old `late_submit` file is unnecessary on this build. The approximately 34 s main
+  load and the loading framebuffer allocation failure remain. Profile the game thread
+  on Vita in Forest 1A before optimizing another hot path. The renderer also needs to
+  come down to the 33.3 ms frame budget independently.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
 - Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,
   `_adj_fdiv_*` CRT stubs.
 - Wanted by the owner: journal messages and comments in English or Italian instead of French (inherited from
   the PES5Vita runtime).
+
+## Stable submission VPK
+
+Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba302c903fc895d77bf0c6679614859730754413fee08ebf75`. ARM build, archive, title ID and flat image verified. The previous performance package is retained for rollback.
