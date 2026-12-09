@@ -81,6 +81,13 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
+- Profilazione Linux x86-64 in Forest 1. Due routine di trasformazione 3D hanno raccolto il 21,1%
+  dei 573 campioni del thread del gioco. Le build Linux e Vita applicano a queste routine la
+  riscrittura x87 di PES5Vita per tenere i risultati intermedi in variabili locali. Il candidato
+  ha raggiunto Forest 1 su Linux. In 6.048 casi in emulazione Cortex-A9 gli output coincidono
+  considerando equivalenti i NaN con payload o segno diversi. Con buffer distinti e precisione
+  x87 singola, le istruzioni eseguite scendono del 29% e del 39% nelle due routine. I tempi
+  per fotogramma sulla Vita vanno misurati sul percorso del test 16 in Forest 1A.
 - Formato vertici nativo e copia residente GPU, ispirati a PES5Vita e UG1VITA.
   Per i flussi compatibili si saltano conversione di colori, UV e normali e ricomposizione
   del buffer. Le porzioni statiche riutilizzate possono restare in un massimo di 512 KiB

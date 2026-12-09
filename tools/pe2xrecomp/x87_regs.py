@@ -28,6 +28,7 @@ y travaillent sur la mémoire, mise à jour juste avant.
 Les calculs restent les mêmes doubles IEEE, dans le même ordre : seul l'endroit où les
 valeurs sont rangées change. Une fonction déjà réécrite est reconnue (_x87_0 déclaré).
 """
+import argparse
 import pathlib
 import re
 import sys
@@ -307,7 +308,7 @@ def transform_function(body, stats):
     return '\n'.join(out)
 
 
-def apply(split_dir):
+def apply(split_dir, only=None):
     stats = {'fonctions': 0, 'déjà': 0, 'lignes réécrites': 0, 'lignes non traitées': 0,
              'lectures': 0, 'écritures': 0}
     for f in sorted(split_dir.glob('part_*.c')):
@@ -315,6 +316,8 @@ def apply(split_dir):
         changed = []
 
         def repl(m):
+            if only and m.group(1) not in only:
+                return m.group(0)
             new = transform_function(m.group(2), stats)
             if new is None:
                 return m.group(0)
@@ -330,4 +333,8 @@ def apply(split_dir):
 
 
 if __name__ == '__main__':
-    sys.exit(apply(pathlib.Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description='Keep translated x87 values in local variables.')
+    parser.add_argument('split_dir', type=pathlib.Path)
+    parser.add_argument('--only', nargs='+', metavar='FUNCTION', help='Limit the rewrite to these symbols.')
+    args = parser.parse_args()
+    sys.exit(apply(args.split_dir, set(args.only or ())))

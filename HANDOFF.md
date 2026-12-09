@@ -163,6 +163,17 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   `0x005B0794`, `0x005B0CF0` and `0x00604872`. Identify the actual in-level deformation
   path and its input matrices before replacing it. The recorded Forest 1A draw calls did not
   use a vertex declaration, and the portable renderer currently ignores FVF blend weights.
+- A native x86-64 Linux test with OSMesa and scripted pad input reached Forest 1 with the
+  owner's data. The game-thread CPU sampler attributed 121 of 573 samples (21.1%, frames
+  2250–2900) to the matrix and vector transforms at `0x005493B0` and `0x005495F0`.
+  The Linux and Vita builds now apply PES5Vita's existing `x87_regs.py` pass to these two
+  functions. The intermediate values stay local while the translated floating-point precision
+  and operation order are retained. The candidate also reached Forest 1 on Linux. On emulated
+  Cortex-A9, results matched across 6,048 cases with standalone, aliased and edge-value inputs,
+  treating NaNs with different payloads or signs as equivalent. With separate input and output
+  buffers, dynamic instruction counts dropped from 2,472 to 1,756 and 609 to 373 at x87 single
+  precision, and from 1,416 to 728 and 326 to 107 at x87 double precision. These counts are for
+  the two functions in isolation. The Vita target still requires frame timings on Forest 1A.
 - Performance plan after Test 16:
   1. Profile the game thread in the playable part of Forest 1A, then use per-function measurements
      to select the first native optimization. Its median frame time exceeds 33.3 ms even when
@@ -177,8 +188,11 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
     Use UG1VITA's prompt lookup and glyph-atlas approach as a reference. Identify PMW2's own
     prompt and font lookup before changing the strings or draw calls.
   - Add a way to skip the startup movies, following the original menu transition. The current
-    Bink shim returns an open failure, so this build already bypasses decoding. Verify the
-    startup wait and the later H.264 playback path independently from ordinary game loading.
+    Bink shim returns an open failure, so this build already bypasses decoding. The Linux log
+    shows `logo.pss`, `hip.pss`, `lsp.pss`, `nvidia.pss` and `intro.pss` before the main menu,
+    with archive and Ogg loading interleaved. The existing guest movie player is `0x0054B180`.
+    Verify the startup wait and the later H.264 playback path independently from ordinary game
+    loading. `opening.pss` is requested separately when entering Forest 1.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
 - Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,

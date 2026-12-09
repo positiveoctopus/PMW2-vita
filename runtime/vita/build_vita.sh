@@ -31,6 +31,8 @@ INC="-I $VINC -I runtime/common -I runtime/port -I runtime/pmw2 -I runtime/vita 
 python3 -I runtime/vita/gen_recomp_cpu.py tools/research/xboxrecomp/templates/runtime/recomp_types.h $VINC
 python3 -I tools/pmw2/gen_patch_imports.py work/PMW2_flat.exe.imports.json work/gen/patch_imports.c
 python3 -I tools/pmw2/apply_overrides.py runtime/pmw2/overrides.txt "$GUEST_SRC"
+# Forest 1 profiling identified these two x87 transform routines as hot.
+python3 -I tools/pe2xrecomp/x87_regs.py "$GUEST_SRC" --only sub_005493B0 sub_005495F0
 if [ "${PROFILE:-0}" = "1" ]; then
   python3 -I tools/pe2xrecomp/prof_marks.py "$GUEST_SRC" "$OUT/split"
   GUEST_SRC=$OUT/split
