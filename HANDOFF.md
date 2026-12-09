@@ -68,8 +68,13 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
     (`_newlib_heap_size_user` in runtime/vita/host_vita_main.c). Now two fixed 8 MB command lists in their own
     memory block (`host_os_alloc_guest`), `ensure()` hands a list over before it fills; the in-RAM decoded-sound
     cache is capped at 8 MB. Keep large host buffers out of malloc on the Vita.
-- Test 15 (VPK with the fix above) sent, not yet reported. If it still fails, the file `ux0:data/pmw2/nothread`
-  puts the renderer back on the game thread (one core), to tell threading bugs from others.
+- Test 15 (Vita journal): the second render thread stayed enabled and the game passed the previous
+  loading failure, reaching Forest 1 and later Forest 1A. At frame 2896 the runtime logged a missing
+  indirect target at `0x0042C9F0` and exited through `sceKernelExitProcess`, returning to LiveArea without a dump.
+  Added the observed address to `tools/pmw2/seeds.txt`. A full guest rebuild from the owner's PC files is pending.
+  The next Vita test should replay Forest 1A past this point before comparing graphics optimizations.
+  Late level samples were about 10–17 FPS, with both the game and render threads exceeding the 33.3 ms
+  budget. The journal's ~0.3 ms flip/GPU wait is not a GPU execution timestamp.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
 - Performance plan agreed with the owner (in this order, after test 14's journal):

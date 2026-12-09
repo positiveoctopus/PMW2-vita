@@ -68,6 +68,12 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    Prova 14 (Vita): "out of memory for a 8194 KB command list" all'ingresso nel livello: il tas C della Vita è di soli
    24 MB (_newlib_heap_size_user). Corretto: due liste fisse da 8 MB in un blocco di memoria proprio
    (host_os_alloc_guest), passate al thread di disegno prima di riempirsi; cache dei suoni in RAM ridotta a 8 MB.
+   Prova 15 (Vita): il journal conferma il renderer sul secondo core e il caricamento di Forest 1 e Forest 1A.
+   Dopo il fotogramma 2896, il runtime ha registrato la chiamata alla funzione non tradotta `0x0042C9F0`
+   e ha chiuso il processo, tornando alla Home senza dump. Indirizzo aggiunto a `tools/pmw2/seeds.txt`.
+   In attesa della nuova build e di una prova oltre quel punto. Nei campioni finali del livello: circa 10–17 FPS.
+   Al fotogramma 2896: gioco 62,8 ms, renderer 60,7 ms, attesa flip/GPU 0,3 ms. RAM e VMEM di picco
+   non misurate.
 
 ## Verificato solo nel cloud
 - Build Linux di prova (32 bit come la Vita, runtime/linux/build_linux.sh): il codice tradotto esegue l'avvio del
