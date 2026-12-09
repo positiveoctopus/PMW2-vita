@@ -80,7 +80,19 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    78,1 ms per il thread del gioco (di cui 0,05 ms in attesa del renderer), 66,6 ms per il disegno e 0,3 ms
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
+- GPU + x87, journal Vita del 9 dicembre. Forest 1A raggiunto e completato, con ritorno
+  alla mappa e ripresa del gioco. Mediane dei 67 rapporti tra i fotogrammi 1348 e 3407:
+  15,0 FPS, 66,6 ms per il gioco, 48,6 ms per il renderer, 24,8 ms sui vertici. Tutti i
+  disegni illuminati hanno usato il percorso GPU nel journal. Nessun riuso della cache dei
+  vertici residenti. Il ritardo dei comandi segnalato non è quantificato dal journal.
+- Transizioni della stessa prova: 33,94 s senza un nuovo fotogramma all'ingresso di Forest 1A,
+  7,91 s al ritorno alla mappa e 28,49 s prima della ripresa successiva. Il watchdog ha
+  registrato attività del gioco durante le attese, seguite dalla ripresa del rendering.
+
 ## Verificato solo nel cloud
+- Nei blocchi di almeno un secondo tra due fotogrammi, il journal riporta tempo, chiamate e
+  byte letti da `ReadFile`. Il tempo aggrega tutti i thread del gioco. Verificato su Linux
+  e compilato per ARM. I tempi delle letture su Vita restano da raccogliere.
 - I prompt dei tasti frontali utilizzano la grafica PlayStation della copia del gioco. Nel
   tutorial `*X` indica Croce e `*S` indica Quadrato. I test su Linux verificano che il renderer
   carichi la grafica PlayStation e che, in sua assenza, tornino le etichette PC.

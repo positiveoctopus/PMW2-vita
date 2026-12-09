@@ -608,11 +608,30 @@ static void dv_Reset(void) {
 static uint64_t s_last_report, s_frame_t0, s_frame_max;
 static uint32_t s_report_frames;
 static uint64_t s_draws_acc;
+static void report_read_gap(uint64_t gap, uint64_t frequency) {
+    static uint64_t previous_ticks, previous_bytes;
+    static uint32_t previous_reads;
+    uint64_t ticks, bytes;
+    uint32_t reads;
+    host_port_lectures(&ticks, &bytes, &reads);
+    if (gap >= frequency) {
+        /* Time is summed over guest threads, so some reads may overlap. */
+        host_log("[present gap before frame %u] %.1f ms, ReadFile across guest threads: %.1f ms, %u calls, %llu bytes",
+                 g_host_frames + 1, (double)gap * 1000.0 / frequency,
+                 (double)(ticks - previous_ticks) * 1000.0 / frequency, reads - previous_reads,
+                 (unsigned long long)(bytes - previous_bytes));
+    }
+    previous_ticks = ticks;
+    previous_bytes = bytes;
+    previous_reads = reads;
+}
 void host_d3d9_present_hook(void);   /* the renderer (when there is one) */
 __attribute__((weak)) void host_d3d9_present_hook(void) {}
 static void dv_Present(void) {
     uint64_t now = host_os_perf_counter(), f = host_os_perf_frequency();
-    if (s_frame_t0) { uint64_t d = now - s_frame_t0; if (d > s_frame_max) s_frame_max = d; }
+    uint64_t gap = s_frame_t0 ? now - s_frame_t0 : 0;
+    if (gap > s_frame_max) s_frame_max = gap;
+    report_read_gap(gap, f);
     s_frame_t0 = now;
     host_d3d9_present_hook();
     if (s_gfx_ok) d3d_gl_present(g_host_frames);

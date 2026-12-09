@@ -211,6 +211,33 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   SHA-256 `f2b2e38198e86359a4c9e89f695bf56fd8ae3fe6ba19fa647472378f453b915e`.
   The prior GPU/x87 package and Test 16 are retained. The Cloud preview only serves downloads
   while the environment is active and the delivery server is running on port 3000.
+- Owner's December 9 Vita journal (runtime stamp `13:50:38`, GPU-native/x87 candidate before
+  the prompts and startup-skip build) shows successful gameplay through Forest 1A, a return
+  to the map and resumed gameplay. In Forest 1A, 67 reports from frames 1348–3407 give medians
+  of 15.0 FPS (range 8.9–21.7), 66.6 ms game, 48.6 ms renderer, 24.8 ms vertex stage, and
+  0.3 ms flip/GPU wait. Test 16 gave 12.3 FPS, 78.1/66.6/39.1 ms for game/renderer/vertices
+  on a different run. The GPU path handled all lit draws in the new journal (85,848 native
+  draws within this span), while the resident cache recorded zero hits throughout the run.
+  Measure game functions with the Vita sampler and split renderer timings for visibility
+  bounds, buffer copies and vertex conversion. Prioritize copies of rewritten streams over
+  expanding the resident cache. The older `notrack` stop was not observed in this session.
+- The owner reports greater input latency. The new journal confirms the same two-thread,
+  one-frame-offset renderer as Test 16. DirectInput samples the pad once per game frame and
+  the journal measures throughput, not button-to-screen delay. Compare on the same route at
+  comparable FPS and use `nothread` only for an A/B measurement. Test retaining short button
+  transitions and measure moving draw submission earlier in a frame before changing the
+  default scheduling. Keep render/game resources ordered and preserve the threaded fallback.
+- Long gaps between `Present` calls are 33.94 s at Forest 1A (33.84 s on Test 16), 7.91 s
+  returning to the map, and 28.49 s before the next playable scene. The watchdog shows ongoing
+  game calls during these gaps, including repeated calls to `0x00594805`, `0x00589542` and
+  `0x00594B04`. This trace provides candidates to profile, without timing the individual
+  functions. Audio was served mostly from RAM or the existing PCM cache, with only 2.39 s
+  of cache reads logged by the 1,024th Ogg open. The D3D9 journal now reports elapsed time and
+  existing `ReadFile` counters for every `Present` gap of at least one second, following PES5Vita.
+  Read durations are summed across guest threads and include no reads through other APIs.
+  The diagnostic was checked in a Linux run and compiled for ARM. Profile the loader before
+  choosing archive prefetch or CPU optimizations. Keep a loading screen visible during the gap
+  independently of speeding up the underlying work.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
 - Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,

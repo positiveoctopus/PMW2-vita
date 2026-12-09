@@ -37,6 +37,8 @@ uint32_t host_frame_count(void);
 void host_port_thread_register(uint32_t start);
 void host_port_watchdog_start(void);
 void host_port_files_init(void);
+/* Cumulative ReadFile calls, successful bytes and time spent across guest threads. */
+void host_port_lectures(uint64_t *ticks, uint64_t *octets, uint32_t *n);
 void host_port_user32_init(void);
 
 /* Fichiers : CloseHandle délègue aux fichiers ; renvoie 1 si la poignée était un fichier. */
