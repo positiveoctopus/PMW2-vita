@@ -316,3 +316,21 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   `3871329e6c280f4537c2c76a00fca7bae79009d1f505b75b7f8e70cc428dc77a`.
   Verified archive, title ID and flat image. The stable rollback remains
   `PMW2-fps-input-loading-stable.vpk`. New FPS and timings remain unmeasured on Vita.
+
+- A second Linux sample run separated the Forest 1 load (747 samples, frames
+  804–1015) from gameplay. The top four loading functions were `0x00589542`,
+  `0x0057D97C`, `0x00593F84`, and `0x00593A0D` (70.4% together).
+  An isolated ARM dry run of the existing x87 locals pass for the last
+  function matched output memory and live guest registers in 198 synthetic
+  cases. Median dynamic ARM instructions were 95,208.5 to 71,341 in guest
+  single precision and 60,864.5 to 37,458.5 in the other tested guest
+  precision modes. The Linux smoke test with this routine alone added to the
+  allowlist reached Forest 1 without GL errors. The Linux and Vita builds now
+  include it in the x87 locals pass. Actual loading savings on Vita require
+  a hardware measurement.
+- Diagnostic package `PMW2-renderer-opt-profile.vpk`, SHA-256
+  `7d12d6a0d95497b17ee0bfb7f790a4c11859c250e3aea6a4df4f9c3a6d87cdc4`.
+  It profiles the renderer optimization baseline from commit `32723fe` before
+  the new loading rewrite. Collect the journal during gameplay in Forest 1A.
+  Use the normal VPK for FPS comparisons because function marking and sampling
+  add overhead.

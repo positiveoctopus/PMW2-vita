@@ -17,7 +17,7 @@ if [ ! -d work/c/split ] || [ work/c/recompiled.c -nt work/c/split/index.json ];
   REBUILD_GUEST=1
 fi
 python3 -I tools/pmw2/apply_overrides.py runtime/pmw2/overrides.txt work/c/split
-python3 -I tools/pe2xrecomp/x87_regs.py work/c/split --only sub_005493B0 sub_005495F0 sub_00594805
+python3 -I tools/pe2xrecomp/x87_regs.py work/c/split --only sub_005493B0 sub_005495F0 sub_00594805 sub_00593A0D
 python3 -I tools/pmw2/gen_patch_imports.py work/PMW2_flat.exe.imports.json work/gen/patch_imports.c
 GUESTFLAGS="$OPT -fwrapv -fno-strict-aliasing -w -include work/gen/missing_decls.h"
 if [ "${REBUILD_GUEST:-0}" = "1" ] || [ ! -f $OBJ/dispatch_table.o ]; then

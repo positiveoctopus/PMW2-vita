@@ -94,6 +94,10 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   registrato attività del gioco durante le attese, seguite dalla ripresa del rendering.
 
 ## Verificato solo nel cloud
+- Il caricamento di Forest 1 riesce su Linux con l'ottimizzazione x87 della
+  routine `0x00593A0D`. In 198 prove ARM in isolamento i risultati coincidono
+  e la funzione esegue circa il 25–38% di istruzioni in meno, secondo la
+  precisione. La durata del caricamento su Vita resta da misurare.
 - Il thread di gioco riusa lo stato Direct3D già registrato senza ricopiarlo se
   coincide. Il renderer legge le posizioni alla sorgente per la visibilità e
   salta la conversione CPU per i disegni nativi GPU e per le mesh scartate.
