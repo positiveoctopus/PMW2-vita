@@ -10,6 +10,10 @@ in the cloud, when it has a specific change or measurement to validate on hardwa
 - The repo never contains game code or data. `work/` and `game/` are gitignored. Built VPKs are sent to the owner
   directly, never committed. Ask before uploading any release.
 - Commit and push after every change (branch `claude/pmw2-port`), so work survives an interrupted session.
+- Consult PES5Vita and UG1VITA before implementing Vita runtime and renderer changes.
+  Check the matching buffer lifetime and game semantics in PMW2 when adapting a technique.
+  [PES5Vita](https://github.com/Saamz09/PES5Vita/tree/b4af0d0)
+  [UG1VITA](https://github.com/NDRWhun/UG1VITA/tree/5536734)
 - Keep the last owner-tested VPK intact under its original versioned filename as a private
   rollback before sending a newer VPK. Verify its SHA-256 and keep it available alongside
   the new build. Current rollback: `PMW2-test16.vpk`, with the SHA-256 recorded below.
@@ -144,6 +148,21 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   in 384 combinations. ARM link and VPK integrity verified. Vita shader compilation, coverage,
   visuals, timing and peak memory are pending manual verification.
   Candidate VPK SHA-256: `6e5c89c13e849002060ef1bf845f5e426f61fc68c225ddeaf702a59f83f5d2fe`. Test 16 and Test 17 packages retained.
+- Native vertex stream candidate (`GPU_VERTICES=1`) adapts PES5Vita's direct attribute
+  binding and UG1VITA's immutable in-flight buffer pattern. The shader reads compatible
+  single-stream FLOAT3 position/normal, FLOAT2 UV and D3DCOLOR without CPU repacking into
+  a new vertex layout. The render thread still receives the original frame snapshot.
+  Repeated non-dynamic slices can stay in a lazily allocated 512 KiB CDRAM pool.
+  A monotonic serial invalidates lookups on allocation/unlock, with immutable resident
+  bytes and a scratch fallback when the pool cannot take a slice. Journal lines report
+  native draws, resident hits and reservation size. Mesa validated interleaved BGRA colors;
+  local checks covered invalid layouts, changed generation/slice, full cache and allocation
+  failure. ARM builds for both CPU and GPU modes and VPKs verified. Vita coverage and timing pending.
+  The candidate SHA-256 is `608be8544dbefe8f20bb12b64e7e2f057e446c7a9f71acb2e8f7d4c2e914a86c`. Previous VPKs retained.
+  For GPU skinning, strings `BLENDWEIGHT`/`BLENDINDICES` lead to guest functions
+  `0x005B0794`, `0x005B0CF0` and `0x00604872`. Identify the actual in-level deformation
+  path and its input matrices before replacing it. The recorded Forest 1A draw calls did not
+  use a vertex declaration, and the portable renderer currently ignores FVF blend weights.
 - Performance plan after Test 16:
   1. Profile the game thread in the playable part of Forest 1A, then use per-function measurements
      to select the first native optimization. Its median frame time exceeds 33.3 ms even when

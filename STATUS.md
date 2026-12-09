@@ -81,6 +81,11 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
+- Formato vertici nativo e copia residente GPU, ispirati a PES5Vita e UG1VITA.
+  Per i flussi compatibili si saltano conversione di colori, UV e normali e ricomposizione
+  del buffer. Le porzioni statiche riutilizzate possono restare in un massimo di 512 KiB
+  di CDRAM. Verificati cambi di versione, limiti, fallback e colori BGRA su Mesa.
+  Build CPU e GPU compilate per ARM; copertura e prestazioni Vita da misurare.
 - Candidato `GPU_VERTICES=1`: illuminazione e trasformazione dei vertici nello shader vitaGL
   per i disegni compatibili con zero o uno stadio texture 2D. Il journal conta disegni e vertici
   inviati al percorso GPU. Mesa ha verificato 384 combinazioni di illuminazione entro un byte

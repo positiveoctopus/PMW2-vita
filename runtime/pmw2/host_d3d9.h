@@ -29,6 +29,9 @@ typedef struct {
     uint32_t data, size;
     uint32_t fvf;
     uint32_t version;                 /* changed by every unlock (renderer re-uploads) */
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+    uint64_t vertex_serial;          /* unique per vertex-buffer allocation or unlock */
+#endif
     int locked;
 } D3DRes;
 

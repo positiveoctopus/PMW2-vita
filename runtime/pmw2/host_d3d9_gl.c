@@ -906,12 +906,95 @@ static void conv_tex(CV *o, int t, const uint8_t *src, uint32_t stride, uint32_t
 static GLuint s_scratch_vbo, s_scratch_ibo;
 #ifdef PMW2_GPU_VERTICES
 uint32_t g_gpu_lit_draws, g_gpu_lit_vertices, g_cpu_lit_draws;
+uint32_t g_gpu_native_draws, g_gpu_resident_hits, g_gpu_resident_bytes;
 #endif
 #endif
 typedef struct { uint32_t type, size; } CmdHdr;
 enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX };
 typedef struct { CmdHdr h; uint32_t state; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
-                 uint32_t soff[16], sstride[16]; } CmdDraw;
+                 uint32_t soff[16], sstride[16];
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+                 uint64_t vertex_serial;
+                 uint32_t vertex_offset;
+#endif
+               } CmdDraw;
+
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+/* A native D3D stream can be bound directly if the shader's attributes
+ * already have the required layout. Missing optional attributes use constants. */
+static int native_vertex_layout(const CmdDraw *c, uint32_t tex_set, GpuVertexLayout *layout) {
+    const Attr *position = &c->L.a[A_POS];
+    unsigned stride = c->sstride[position->stream];
+    if (stride == 0 || stride > sizeof(CV) + 16 || stride % 4) return 0;
+    const Attr *attrs[] = { position, &c->L.a[A_NORMAL], &c->L.a[A_COLOR0],
+                           &c->L.a[A_COLOR1], &c->L.a[A_TEX0 + tex_set] };
+    const unsigned types[] = {2, 2, 4, 4, 1};
+    const unsigned sizes[] = {12, 12, 4, 4, 8};
+    unsigned offsets[5];
+    for (unsigned i = 0; i < 5; i++) {
+        const Attr *a = attrs[i];
+        if (!a->present) {
+            if (i < 2) return 0;
+            offsets[i] = GPU_MISSING_ATTRIBUTE;
+            continue;
+        }
+        if (a->stream != position->stream || a->type != types[i] ||
+            a->offset % 4 || a->offset > stride || sizes[i] > stride - a->offset)
+            return 0;
+        offsets[i] = a->offset;
+    }
+    *layout = (GpuVertexLayout){stride, offsets[0], offsets[1], offsets[2], offsets[3], offsets[4], 1};
+    return 1;
+}
+
+#define RESIDENT_VERTEX_CAPACITY (512u << 10)
+#define RESIDENT_VERTEX_ENTRIES 64u
+typedef struct {
+    uint64_t serial;
+    uint32_t offset, size, data_offset;
+} ResidentVertex;
+static ResidentVertex s_resident_vertices[RESIDENT_VERTEX_ENTRIES];
+static ResidentVertex s_recent_vertices[RESIDENT_VERTEX_ENTRIES];
+static uint8_t *s_resident_data;
+static uint32_t s_resident_used, s_resident_count;
+static int s_resident_alloc_failed;
+
+/* Immutable for the life of the renderer: neither a new buffer nor a
+ * later unlock can reuse a serial. Never overwrite vertices still in flight. */
+static uint8_t *resident_vertex_data(uint64_t serial, uint32_t offset, uint32_t size,
+                                     const uint8_t *source) {
+    if (!serial || !size || size > RESIDENT_VERTEX_CAPACITY) return NULL;
+    for (uint32_t i = 0; i < s_resident_count; i++) {
+        const ResidentVertex *entry = &s_resident_vertices[i];
+        if (entry->serial == serial && entry->offset == offset && entry->size == size) {
+            __atomic_add_fetch(&g_gpu_resident_hits, 1, __ATOMIC_RELAXED);
+            return s_resident_data + entry->data_offset;
+        }
+    }
+
+    uint32_t aligned_size = (size + 15u) & ~15u;
+    if (s_resident_count == RESIDENT_VERTEX_ENTRIES || s_resident_alloc_failed ||
+        aligned_size > RESIDENT_VERTEX_CAPACITY - s_resident_used) return NULL;
+    ResidentVertex *recent = &s_recent_vertices[(serial ^ (offset >> 4) ^ size) % RESIDENT_VERTEX_ENTRIES];
+    if (recent->serial != serial || recent->offset != offset || recent->size != size) {
+        *recent = (ResidentVertex){serial, offset, size, 0};
+        return NULL;
+    }
+    if (!s_resident_data) {
+        s_resident_data = vglAlloc(RESIDENT_VERTEX_CAPACITY, VGL_MEM_VRAM);
+        if (!s_resident_data) {
+            s_resident_alloc_failed = 1;
+            return NULL;
+        }
+        __atomic_store_n(&g_gpu_resident_bytes, RESIDENT_VERTEX_CAPACITY, __ATOMIC_RELAXED);
+    }
+    uint8_t *data = s_resident_data + s_resident_used;
+    memcpy(data, source, size);
+    s_resident_vertices[s_resident_count++] = (ResidentVertex){serial, offset, size, s_resident_used};
+    s_resident_used += aligned_size;
+    return data;
+}
+#endif
 static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     s_tmark = host_os_perf_counter();
     Layout L = c->L;
@@ -951,6 +1034,36 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         }
         if (all_out) { g_gl_dbg[8]++; return; }
     }
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+    GpuVertexCombine gpu_combine;
+    GpuVertexLayout gpu_layout;
+    uint8_t *gpu_data = NULL;
+    int native_data = 0;
+    int has_c1 = L.a[A_COLOR1].present;
+    unsigned normal_offset = sizeof(CV) * count;
+    if (lit && (R->tss[0][1] <= 1 || R->tss[1][1] <= 1) &&
+        (R->tss[0][1] <= 1 || !texture_for(R->tex[0]) || s_tex[R->tex[0] - 1].kind != RES_CUBE) &&
+        d3d_gpu_combine(&gpu_combine, R->tss[0], R->rs[60]) && d3d_gpu_vertices_ready()) {
+        if (native_vertex_layout(c, R->tss[0][11] & 7u, &gpu_layout)) {
+            const uint8_t *source = base + c->soff[L.a[A_POS].stream];
+            unsigned bytes = gpu_layout.stride * count;
+            gpu_data = resident_vertex_data(c->vertex_serial, c->vertex_offset, bytes, source);
+            if (!gpu_data) {
+                gpu_data = vglAllocFromScratch(bytes);
+                if (gpu_data) memcpy(gpu_data, source, bytes);
+            }
+            native_data = gpu_data != NULL;
+        }
+        if (!gpu_data) {
+            unsigned color1_offset = has_c1 ? normal_offset + 12u * count : GPU_MISSING_ATTRIBUTE;
+            gpu_layout = (GpuVertexLayout){ sizeof(CV), offsetof(CV, pos), normal_offset,
+                L.a[A_COLOR0].present ? offsetof(CV, c0) : GPU_MISSING_ATTRIBUTE,
+                color1_offset, offsetof(CV, t), 0 };
+            gpu_data = vglAllocFromScratch(normal_offset + (has_c1 ? 16u : 12u) * count);
+        }
+    }
+    if (!native_data) {
+#endif
     a = &L.a[A_COLOR0];
     if (a->present) conv_color(&s_vtx[0].c0, sizeof(CV) / 4, SRC(a), sstride[a->stream], count, a->type);
     else for (uint32_t i = 0; i < count; i++) s_vtx[i].c0 = 0xFFFFFFFFu;
@@ -959,6 +1072,9 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         if (a->present) conv_tex(s_vtx, t, SRC(a), sstride[a->stream], count, a->type);
         else for (uint32_t i = 0; i < count; i++) { s_vtx[i].t[t][0] = 0; s_vtx[i].t[t][1] = 0; }
     }
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+    }
+#endif
     {   /* CPU visibility check (journal "where they land"): every 16th frame only */
         extern volatile uint32_t g_host_frames;
         if ((g_host_frames & 15) == 0) clip_check((const float (*)[4])s_vtx[0].pos, sizeof(CV), count, L.rhw);
@@ -966,24 +1082,16 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     g_gl_dbg[5] += lit;
     int lit_draw = lit;
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
-    GpuVertexCombine gpu_combine;
-    uint8_t *gpu_data = NULL;
-    int has_c1 = L.a[A_COLOR1].present;
-    unsigned normal_offset = sizeof(CV) * count;
-    unsigned color1_offset = has_c1 ? normal_offset + 12u * count : 0;
-    if (lit && (R->tss[0][1] <= 1 || R->tss[1][1] <= 1) &&
-        (R->tss[0][1] <= 1 || !texture_for(R->tex[0]) || s_tex[R->tex[0] - 1].kind != RES_CUBE) &&
-        d3d_gpu_combine(&gpu_combine, R->tss[0], R->rs[60]) && d3d_gpu_vertices_ready()) {
-        gpu_data = vglAllocFromScratch(normal_offset + (has_c1 ? 16u : 12u) * count);
-    }
-#endif
+    if (lit && !native_data) {
+#else
     if (lit) {
+#endif
         float *normals = s_nrm;
         uint32_t *color1 = s_c1;
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
         if (gpu_data) {
             normals = (float *)(gpu_data + normal_offset);
-            if (has_c1) color1 = (uint32_t *)(gpu_data + color1_offset);
+            if (has_c1) color1 = (uint32_t *)(gpu_data + gpu_layout.color1);
         }
 #endif
         a = &L.a[A_NORMAL];
@@ -1004,13 +1112,12 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
         }
 #endif
-        lit = 0;
     }
 #undef SRC
     TMARK(0);
     g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[7] += indexed;
     apply_viewport();
-    apply_state(lit, L.a[A_COLOR0].present);
+    apply_state(0, L.a[A_COLOR0].present);  /* lighting is computed by the chosen vertex path */
     apply_stages();
     apply_transforms(L.rhw);
     {   /* PMW2_STATS=1: which texture-stage / blend setups the game draws with (journal, every 600 draws x 50) */
@@ -1075,7 +1182,10 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 #endif
     if (!gv) gv = vglAllocFromScratch(sizeof(CV) * count);
     if (!gv) return;
-    memcpy(gv, s_vtx, sizeof(CV) * count);
+#ifdef PMW2_GPU_VERTICES
+    if (!native_data)
+#endif
+        memcpy(gv, s_vtx, sizeof(CV) * count);
     if (!s_scratch_vbo) { glGenBuffers(1, &s_scratch_vbo); glGenBuffers(1, &s_scratch_ibo); }
     glBindBuffer(GL_ARRAY_BUFFER, s_scratch_vbo);
     vglBufferData(GL_ARRAY_BUFFER, gv);
@@ -1091,9 +1201,8 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         LightV lights[8] = {0};
         int light_count = prepare_view_lights(lights);
         d3d_gpu_vertices_bind(WV, R->proj, R->material, R->rs, lights, light_count,
-                              &gpu_combine, L.a[A_COLOR0].present, has_c1);
-        d3d_gpu_vertex_arrays(sizeof(CV), offsetof(CV, pos), offsetof(CV, c0),
-                              offsetof(CV, t), normal_offset, color1_offset);
+                              &gpu_combine, &gpu_layout);
+        d3d_gpu_vertex_arrays(&gpu_layout);
     } else
 #endif
     {
@@ -1135,6 +1244,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         glUseProgram(0);
         __atomic_add_fetch(&g_gpu_lit_draws, 1, __ATOMIC_RELAXED);
         __atomic_add_fetch(&g_gpu_lit_vertices, count, __ATOMIC_RELAXED);
+        if (native_data) __atomic_add_fetch(&g_gpu_native_draws, 1, __ATOMIC_RELAXED);
     }
 #endif
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -1294,6 +1404,21 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     else { first = start; c.count = c.nv; }
     if (!c.count || c.count > 65536) return;
     c.indexed = (uint32_t)indexed;
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+    const int position_stream = c.L.a[A_POS].stream;
+    uint32_t vb = g_d3d.stream[position_stream].vb;
+    if (!up_vdata && vb) {
+        const D3DRes *buffer = &g_d3d_res[vb - 1];
+        const uint32_t d3d_usage_dynamic = 0x200u;
+        uint64_t stride = c.sstride[position_stream];
+        uint64_t offset = g_d3d.stream[position_stream].offset + stride * first;
+        if (buffer->kind == RES_VB && !(buffer->usage & d3d_usage_dynamic) && !buffer->locked &&
+            offset <= buffer->size && stride * c.count <= buffer->size - offset) {
+            c.vertex_serial = buffer->vertex_serial;
+            c.vertex_offset = (uint32_t)offset;
+        }
+    }
+#endif
     for (int s = 0; s < 2; s++) if (g_d3d.tss[s][1] > 1) rec_texture(g_d3d.tex[s]);
     {
         uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState)) + 64u + c.nv * 4u + 16u;

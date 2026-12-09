@@ -13,10 +13,16 @@ typedef struct {
 
 int d3d_gpu_combine(GpuVertexCombine *out, const uint32_t *stage, uint32_t texture_factor);
 int d3d_gpu_vertices_ready(void);
+#define GPU_MISSING_ATTRIBUTE UINT32_MAX
+
+typedef struct {
+    uint32_t stride, position, normal, color0, color1, texcoord;
+    int native_colors;
+} GpuVertexLayout;
+
 void d3d_gpu_vertices_bind(const float *world_view, const float *projection, const float *material,
                            const uint32_t *rs, const LightV *lights, int light_count,
-                           const GpuVertexCombine *combine, int has_c0, int has_c1);
-void d3d_gpu_vertex_arrays(unsigned stride, unsigned pos, unsigned color,
-                          unsigned texcoord, unsigned normals, unsigned color1);
+                           const GpuVertexCombine *combine, const GpuVertexLayout *layout);
+void d3d_gpu_vertex_arrays(const GpuVertexLayout *layout);
 
 #endif

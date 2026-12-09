@@ -152,7 +152,9 @@ static float material_source(uint32_t source, int color_material, int has_c0, in
 
 void d3d_gpu_vertices_bind(const float *world_view, const float *projection, const float *material,
                            const uint32_t *rs, const LightV *lights, int light_count,
-                           const GpuVertexCombine *combine, int has_c0, int has_c1) {
+                           const GpuVertexCombine *combine, const GpuVertexLayout *layout) {
+    int has_c0 = layout->color0 != GPU_MISSING_ATTRIBUTE;
+    int has_c1 = layout->color1 != GPU_MISSING_ATTRIBUTE;
     glUseProgram(s_gpu.program);
     glUniformMatrix4fv(s_gpu.world_view, 1, GL_FALSE, world_view);
     glUniformMatrix4fv(s_gpu.projection, 1, GL_FALSE, projection);
@@ -165,7 +167,8 @@ void d3d_gpu_vertices_bind(const float *world_view, const float *projection, con
     unpack_color(rs[139], ambient);
     unpack_color(rs[34], fog_color);
     glUniform4fv(s_gpu.ambient, 1, ambient);
-    glUniform4f(s_gpu.light_params, (float)light_count, material[16], (float)(rs[29] != 0), 0.0f);
+    glUniform4f(s_gpu.light_params, (float)light_count, material[16],
+                (float)(rs[29] != 0), (float)layout->native_colors);
 
     float packed[8][7][4];
     for (int i = 0; i < light_count; i++) {
@@ -202,13 +205,29 @@ static void vertex_array(GLuint slot, GLint size, GLenum type, GLboolean normali
     glVertexAttribPointer(slot, size, type, normalized, stride, (const void *)(uintptr_t)offset);
 }
 
-void d3d_gpu_vertex_arrays(unsigned stride, unsigned pos, unsigned color,
-                          unsigned texcoord, unsigned normals, unsigned color1) {
-    vertex_array(GPU_POSITION, 3, GL_FLOAT, GL_FALSE, stride, pos);
-    vertex_array(GPU_COLOR0, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, color);
-    vertex_array(GPU_TEXCOORD, 2, GL_FLOAT, GL_FALSE, stride, texcoord);
-    vertex_array(GPU_NORMAL, 3, GL_FLOAT, GL_FALSE, 12, normals);
-    if (color1) vertex_array(GPU_COLOR1, 4, GL_UNSIGNED_BYTE, GL_TRUE, 4, color1);
+void d3d_gpu_vertex_arrays(const GpuVertexLayout *layout) {
+    unsigned stride = layout->stride;
+    vertex_array(GPU_POSITION, 3, GL_FLOAT, GL_FALSE, stride, layout->position);
+    vertex_array(GPU_NORMAL, 3, GL_FLOAT, GL_FALSE,
+                 layout->native_colors ? stride : 12, layout->normal);
+
+    if (layout->texcoord != GPU_MISSING_ATTRIBUTE)
+        vertex_array(GPU_TEXCOORD, 2, GL_FLOAT, GL_FALSE, stride, layout->texcoord);
+    else {
+        glDisableVertexAttribArray(GPU_TEXCOORD);
+        glVertexAttrib4f(GPU_TEXCOORD, 0, 0, 0, 1);
+    }
+
+    if (layout->color0 != GPU_MISSING_ATTRIBUTE)
+        vertex_array(GPU_COLOR0, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, layout->color0);
+    else {
+        glDisableVertexAttribArray(GPU_COLOR0);
+        glVertexAttrib4f(GPU_COLOR0, 1, 1, 1, 1);
+    }
+
+    if (layout->color1 != GPU_MISSING_ATTRIBUTE)
+        vertex_array(GPU_COLOR1, 4, GL_UNSIGNED_BYTE, GL_TRUE,
+                     layout->native_colors ? stride : 4, layout->color1);
     else {
         glDisableVertexAttribArray(GPU_COLOR1);
         glVertexAttrib4f(GPU_COLOR1, 0, 0, 0, 0);

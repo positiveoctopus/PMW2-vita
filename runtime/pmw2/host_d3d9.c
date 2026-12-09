@@ -449,6 +449,9 @@ static void cb_UnlockRect(void) { D3DRes *r = res_of(ARG(0)); if (r) { r->locked
 static void cb_AddDirtyRect(void) { STDCALL_RET(3, S_OK_); }
 
 /* ===================== Vertex and index buffers ===================== */
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+static uint64_t s_vertex_serial;
+#endif
 static void bf_Lock(void) {
     D3DRes *r = res_of(ARG(0));
     if (!r) { STDCALL_RET(5, D3DERR_INVALIDCALL_); return; }
@@ -461,6 +464,9 @@ static void bf_Unlock(void) {
     D3DRes *r = res_of(ARG(0));
     if (r) {
         r->locked = 0; r->version++;
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+        if (r->kind == RES_VB) r->vertex_serial = ++s_vertex_serial;
+#endif
         static int dbg = -1; if (dbg < 0) dbg = getenv("PMW2_VBHASH") != NULL;
         if (dbg && r->kind == RES_VB) {
             static uint64_t h_last[D3D_MAX_RES]; static uint32_t same, diff, bsame, bdiff;
@@ -659,9 +665,14 @@ static void dv_Present(void) {
         uint32_t gpu_draws = __atomic_exchange_n(&g_gpu_lit_draws, 0, __ATOMIC_RELAXED);
         uint32_t gpu_vertices = __atomic_exchange_n(&g_gpu_lit_vertices, 0, __ATOMIC_RELAXED);
         uint32_t cpu_draws = __atomic_exchange_n(&g_cpu_lit_draws, 0, __ATOMIC_RELAXED);
+        extern uint32_t g_gpu_native_draws, g_gpu_resident_hits, g_gpu_resident_bytes;
+        uint32_t native_draws = __atomic_exchange_n(&g_gpu_native_draws, 0, __ATOMIC_RELAXED);
+        uint32_t resident_hits = __atomic_exchange_n(&g_gpu_resident_hits, 0, __ATOMIC_RELAXED);
+        uint32_t resident_bytes = __atomic_load_n(&g_gpu_resident_bytes, __ATOMIC_RELAXED);
         if (gpu_draws || cpu_draws)
-            host_log("[GPU vertex lighting] %u draws, %u vertices on GPU; %u lit draws on CPU",
-                     gpu_draws, gpu_vertices, cpu_draws);
+            host_log("[GPU vertex lighting] %u draws, %u vertices on GPU; %u lit draws on CPU; "
+                     "%u native draws, %u resident hits, %u KiB resident",
+                     gpu_draws, gpu_vertices, cpu_draws, native_draws, resident_hits, resident_bytes >> 10);
 #endif
         s_last_report = now;
         s_report_frames = 0;
@@ -729,7 +740,12 @@ static int buffer_new(int kind, uint32_t size, uint32_t usage, uint32_t fvf_or_f
     int i = res_new(kind);
     D3DRes *r = &g_d3d_res[i];
     r->size = size; r->usage = usage; r->pool = pool;
-    if (kind == RES_VB) r->fvf = fvf_or_fmt; else r->fmt = fvf_or_fmt;
+    if (kind == RES_VB) {
+        r->fvf = fvf_or_fmt;
+#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
+        r->vertex_serial = ++s_vertex_serial;
+#endif
+    } else r->fmt = fvf_or_fmt;
     r->data = host_alloc(size ? size : 4u, 1);
     s_buf_bytes += size;
     return i;
