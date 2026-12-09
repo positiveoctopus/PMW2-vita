@@ -10,6 +10,10 @@ in the cloud, when it has a specific change or measurement to validate on hardwa
 - The repo never contains game code or data. `work/` and `game/` are gitignored. Built VPKs are sent to the owner
   directly, never committed. Ask before uploading any release.
 - Commit and push after every change (branch `claude/pmw2-port`), so work survives an interrupted session.
+- Keep the last owner-tested VPK intact under its original versioned filename as a private
+  rollback before sending a newer VPK. Verify its SHA-256 and keep it available alongside
+  the new build. Current rollback: `PMW2-test16.vpk`, with the SHA-256 recorded below.
+  Reinstall it in VitaShell to go back to that build.
 - Every change also goes into this file (state, next steps, anything a new session must know), not only into
   `STATUS.md`: the owner may switch to another agent at any time.
 - Keep `STATUS.md` honest: say what was measured on the Vita and what only on the PC test build.
@@ -87,8 +91,11 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   the local stash and the crash-fix VPK build is paused.
 - Use Test 16 as the baseline for performance comparisons in Forest 1A before the stop. Across
   30 reports (frames 3508–4265), median FPS was 12.3, game time 78.1 ms including 0.05 ms
-  waiting for the renderer, draw time 66.6 ms and flip/GPU wait 0.3 ms. This wait metric is not
-  GPU execution time. Measure again with the same route, graphics settings, and clocks.
+  waiting for the renderer, draw time 66.6 ms, vertex preparation/lighting 39.1 ms, and flip/GPU wait
+  0.3 ms. Test 15's last 30 reports in Forest 1A show the same pattern (12.9 FPS, 75.9 ms game,
+  63.6 ms draw, 38.4 ms vertices). The logs time the entire vertex stage and do not isolate
+  lighting, conversion or culling, nor do they identify the hot game functions. Flip/GPU wait
+  is not GPU execution time. Compare using the same route, graphics settings, and clocks.
 - The optional sampling build (`PROFILE=1 bash runtime/vita/build_vita.sh`) writes to
   `work/vita-profile/pmw2.vpk`. It reuses the PMW2 translation and records the current guest
   function in its thread-local register block. The sampler logs the 12 most-seen addresses
