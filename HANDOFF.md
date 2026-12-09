@@ -89,16 +89,14 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   GPU execution time. Measure again with the same route, graphics settings, and clocks.
 - Crash dumps: `parse_core.py DUMP --elf work/vita/pmw2.elf` (psp2-tooling devkit). A truncated `.psp2dmp.tmp`
   still parses if `read_notes` stops at the first note that runs past its segment instead of raising.
-- Performance plan agreed with the owner (in this order, after test 14's journal):
-  1. D3D fixed-function lighting and vertex transform in a custom vitaGL vertex shader (GPU is ~0.2 ms/frame
-     busy; CPU lighting + conversion is most of the renderer's 40-55 ms); compare against the CPU path.
-  2. Profile game functions inside a level and rewrite the hottest natively (game code 45-60 ms/frame).
-  3. Spread vertex conversion over cores 3-4 if the renderer is still the bottleneck.
-  4. Translator/compiler tuning (flags, single precision where the game does not need double).
-- Next: prioritize profiling the game thread in the playable part of Forest 1A. Its median frame
-  time exceeds the 33.3 ms target even when it spends effectively no time waiting for the renderer.
-  Use per-function measurements to select the first native optimization. Repeat the same route to
-  quantify the gain, then compare GPU fixed-function lighting against the existing CPU path.
+- Performance plan after Test 16:
+  1. Profile the game thread in the playable part of Forest 1A, then use per-function measurements
+     to select the first native optimization. Its median frame time exceeds 33.3 ms even when
+     it spends effectively no time waiting for the renderer.
+  2. Compare D3D fixed-function lighting and vertex transforms in a custom vitaGL vertex shader
+     with the current CPU path. Compare frame times and rendering on the same route.
+  3. If vertex conversion still dominates the renderer, measure spreading it across the remaining cores.
+  4. Evaluate translator/compiler tuning against the same baseline.
   Keep compatibility work paused unless a stop prevents collecting a comparable performance sample.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
