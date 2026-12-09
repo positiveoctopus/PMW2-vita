@@ -81,6 +81,12 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
    di attesa flip/GPU. Priorità al profilo del thread di gioco sulla stessa sequenza.
 
 ## Verificato solo nel cloud
+- I prompt dei tasti frontali utilizzano la grafica PlayStation della copia del gioco. Nel
+  tutorial `*X` indica Croce e `*S` indica Quadrato. I test su Linux verificano che il renderer
+  carichi la grafica PlayStation e che, in sua assenza, tornino le etichette PC.
+- Premere Croce o Cerchio durante la sequenza iniziale chiude il filmato usando il percorso
+  del gioco e riprende il caricamento. Il tasto resta consumato fino al rilascio. Il menu
+  si apre su Linux con entrambe le pressioni e anche senza input. Bink resta senza decoder.
 - Profilazione Linux x86-64 in Forest 1. Due routine di trasformazione 3D hanno raccolto il 21,1%
   dei 573 campioni del thread del gioco. Le build Linux e Vita applicano a queste routine la
   riscrittura x87 di PES5Vita per tenere i risultati intermedi in variabili locali. Il candidato

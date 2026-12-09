@@ -190,16 +190,27 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   3. If vertex conversion still dominates the renderer, measure spreading it across the remaining cores.
   4. Evaluate translator/compiler tuning against the same baseline.
   Address reproducible blockers after checking the optimization, as requested by the owner.
-- Owner requests for the next UI work:
-  - Replace in-game PC key prompts with PlayStation button icons matching the active Vita controls.
-    Use UG1VITA's prompt lookup and glyph-atlas approach as a reference. Identify PMW2's own
-    prompt and font lookup before changing the strings or draw calls.
-  - Add a way to skip the startup movies, following the original menu transition. The current
-    Bink shim returns an open failure, so this build already bypasses decoding. The Linux log
-    shows `logo.pss`, `hip.pss`, `lsp.pss`, `nvidia.pss` and `intro.pss` before the main menu,
-    with archive and Ogg loading interleaved. The existing guest movie player is `0x0054B180`.
-    Verify the startup wait and the later H.264 playback path independently from ordinary game
-    loading. `opening.pss` is requested separately when entering Forest 1.
+- PlayStation button prompts use the existing `ps_butn.dds` in the owner's game data. Following
+  UG1VITA's glyph lookup approach, the font setup enables the original shared measurement and
+  draw fallback for four face-button labels. The control tokens select Cross (`D`, `X`), Circle
+  (`C`, `Q`), and Square (`S`) according to the Vita bindings. The original Triangle and d-pad
+  symbols retain their glyphs. `*X` and `*S` are used in Forest 1A's jump and rev-roll tutorials.
+  The PC labels are restored if the PlayStation atlas is missing. Verified the atlas was bound
+  in the Linux renderer and checked glyph mappings and fallback for all six languages locally.
+  The Forest 1A tutorial's appearance on Vita still needs a hardware check.
+- Cross or Circle skips the startup movie sequence through the game's normal movie close and
+  teardown path. A held press stays consumed until released, so it cannot confirm or back out
+  of the first menu. The hook is scoped to the startup sequence. Linux starts reached the menu
+  with Cross, Circle or no input, and the isolated test covers later movies and held input.
+  Bink decoding is still disabled. The Linux log shows `logo.pss`, `hip.pss`, `lsp.pss`,
+  `nvidia.pss` and `intro.pss` before the main menu, with archive and Ogg loading interleaved.
+  Later work can verify the H.264 playback path independently from game loading; `opening.pss`
+  is requested separately when entering Forest 1.
+- Combined GPU/x87 build with button prompts and the startup skip linked on ARM and passed
+  VPK, title ID and flat-image checks. Private download route `/PMW2-gpu-x87-controls.vpk`,
+  SHA-256 `f2b2e38198e86359a4c9e89f695bf56fd8ae3fe6ba19fa647472378f453b915e`.
+  The prior GPU/x87 package and Test 16 are retained. The Cloud preview only serves downloads
+  while the environment is active and the delivery server is running on port 3000.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
 - Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,

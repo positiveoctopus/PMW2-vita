@@ -5,3 +5,10 @@
 0x0056B420   # ov_read
 0x0056AA80   # ov_pcm_seek
 0x00569050   # ov_clear
+# Startup movie sequence and its playback callback (host_pmw2_input.c)
+0x00442E00
+0x0055B070
+# Font setup, control markup and button atlas selection (host_pmw2_prompts.c)
+0x0043D0C0
+0x0043A5F0
+0x0043C260

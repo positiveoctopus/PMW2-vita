@@ -29,6 +29,41 @@ static float s_speed = 900.0f;
 static float s_fx, s_fy;           /* fractional mouse movement carried to the next read */
 static uint64_t s_last;
 static int s_init;
+static int s_intro_active, s_intro_skipped;
+static uint16_t s_intro_buttons;
+
+void sub_00442E00_guest(void);
+void sub_0055B070_guest(void);
+
+/* Only the startup sequence can latch the skip. Level and ending movies use
+ * the same playback callback outside this scope. */
+void sub_00442E00(void) {
+    s_intro_active = 1;
+    s_intro_skipped = 0;
+    sub_00442E00_guest();
+    s_intro_active = 0;
+}
+
+void sub_0055B070(void) {
+    if (s_intro_active && !s_intro_skipped) {
+        HostPad pad;
+        if (host_pad_read(0, &pad)) {
+            s_intro_buttons = pad.buttons & (PAD_A | PAD_B);
+            if (s_intro_buttons) {
+                s_intro_skipped = 1;
+                host_log("  startup movies skipped (%s)", (s_intro_buttons & PAD_A) ? "Cross" : "Circle");
+            }
+        }
+    }
+    if (s_intro_active && s_intro_skipped) {
+        /* Close any open movie and complete the movie loop normally. The
+         * caller still runs its teardown and continues the startup sequence. */
+        host_call_guest_cdecl(0x0055AF40u, 0, NULL);
+        CDECL_RET(1);
+        return;
+    }
+    sub_0055B070_guest();
+}
 
 static void init(void) {
     s_init = 1;
@@ -59,6 +94,8 @@ void pmw2_virtual_input(uint8_t keys[256], int32_t *dx, int32_t *dy, uint8_t but
     HostPad p;
     if (!host_pad_read(0, &p)) memset(&p, 0, sizeof p);
     uint16_t b = p.buttons;
+    s_intro_buttons &= b;
+    b &= (uint16_t)~s_intro_buttons;        /* a held skip press must not activate the menu */
     const int16_t T = 16384;                  /* half deflection: digital movement threshold */
     keys[DIK_A] |= p.lx < -T; keys[DIK_D] |= p.lx > T;
     keys[DIK_W] |= p.ly > T;  keys[DIK_S] |= p.ly < -T;
