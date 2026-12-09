@@ -172,6 +172,13 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   3. If vertex conversion still dominates the renderer, measure spreading it across the remaining cores.
   4. Evaluate translator/compiler tuning against the same baseline.
   Address reproducible blockers after checking the optimization, as requested by the owner.
+- Owner requests for the next UI work:
+  - Replace in-game PC key prompts with PlayStation button icons matching the active Vita controls.
+    Use UG1VITA's prompt lookup and glyph-atlas approach as a reference. Identify PMW2's own
+    prompt and font lookup before changing the strings or draw calls.
+  - Add a way to skip the startup movies, following the original menu transition. The current
+    Bink shim returns an open failure, so this build already bypasses decoding. Verify the
+    startup wait and the later H.264 playback path independently from ordinary game loading.
 - Known bugs: black strips in the top corners at 16:9 (the sky does not cover them with the widescreen fix,
   reproduced on PC with PMW2_WIDE=1); a ghost model missing behind the log in the menu (cause unknown).
 - Not done: Bink movies (plan: H.264 with the Vita decoder), render-to-texture effects, analog movement,
