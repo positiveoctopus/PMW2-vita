@@ -642,3 +642,25 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   preparation stage whose input bounds and omitted work can be verified
   before activating an early reject. Coverage so far includes Forest 1
   and menu transitions, with no second gameplay level sampled.
+
+### Selecting the geometry path for upstream bounds
+
+- `tools/pmw2/probe_mesh_matrices.py` generates an instrumented copy of
+  the Linux guest translation unit. It counts calls to the seven branches
+  in `0x00560B40` and checks whether a single matrix covers all corners
+  of each triangle in `0x0055F690`. It is independent of the Vita build.
+- The observed main-menu calls to `0x0055F690` used one matrix per group
+  (73 of 73 over the first two reported intervals). No calls to it were
+  observed in the sampled Forest 1 gameplay. The Forest 1 run reached
+  gameplay with no reported GL errors.
+- Forest gameplay frames 1261–1320 made 20,820 calls to `0x0055F1A0`
+  out of 25,560 calls across the seven dispatch branches. Call frequency
+  is not elapsed time: this routine can return early when its vertex
+  buffer cache already contains the mesh.
+- In `0x0055F1A0`, source position triplets are read from the table at
+  the mesh descriptor's `+0x48` via 16-bit triangle indices. The routine
+  writes these positions directly into its vertex preparation buffer.
+  This makes source-space bounds for this branch a testable candidate.
+  The next shadow comparison needs cache-hit classification, the draw's
+  actual transforms, and protection for the later code using the cached
+  vertex buffer. Runtime culling is still unmodified.
