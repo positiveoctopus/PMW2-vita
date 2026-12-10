@@ -401,3 +401,13 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   and Cg shaders, and Cuphead Vita for its documented texture-memory tradeoffs.
 - Private package `PMW2-game-thread-opt.vpk`, SHA-256 `83577558d5fb89526a0d695c5b0585924da905340e0f3fd65ac3e294941d35ea`. Verified ARM archive,
   title ID and flat image. Keep `PMW2-visibility-neon.vpk` for rollback.
+- Owner Vita journal for game-thread VPK (runtime stamp 01:14:48). First
+  1,324-frame Forest 1A window gave 13.8 FPS versus 15.1 on NEON, with
+  substantially different draw counts (333 versus 543 median), so the
+  runs do not establish the effect of the draw-setup optimization.
+  In the sustained ~11 FPS section (reports 4045–4441, 19 samples), median
+  game time was 91.1 ms, wait for the renderer 0.0 ms, renderer 48.6 ms
+  including 30.9 ms visibility, GPU/flip wait 0.3 ms. The owner photo places
+  the slow section near the butt-bounce tutorial sign. The journal has no
+  position marker to align a specific frame with the photo. Use this spot
+  for a hardware profiler run. Main load gap was 32.734 s.
