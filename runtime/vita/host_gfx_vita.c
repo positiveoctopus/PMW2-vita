@@ -70,13 +70,19 @@ static void paint_loading(uint32_t *pixels) {
 
 void host_gfx_show_loading(void) {
     static uint32_t *pixels;
+    static SceUID block = -1;
     static int unavailable;
     if (unavailable) return;
     if (!pixels) {
-        SceUID block = sceKernelAllocMemBlock("pmw2_loading", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 2u << 20, NULL);
+        block = sceKernelAllocMemBlock("pmw2_loading", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 2u << 20, NULL);
+        /* The normal renderer can occupy the whole CDRAM pool. Keep the
+         * loading image in uncached main memory if CDRAM is exhausted. */
+        if (block < 0)
+            block = sceKernelAllocMemBlock("pmw2_loading", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 2u << 20, NULL);
         void *base = NULL;
         if (block < 0 || sceKernelGetMemBlockBase(block, &base) < 0) {
             if (block >= 0) sceKernelFreeMemBlock(block);
+            block = -1;
             host_log("  loading screen: could not allocate framebuffer");
             unavailable = 1;
             return;
@@ -92,6 +98,9 @@ void host_gfx_show_loading(void) {
     int result = sceDisplaySetFrameBuf(&frame, SCE_DISPLAY_SETBUF_NEXTFRAME);
     if (result < 0) {
         host_log("  loading screen: display error 0x%08X", (unsigned)result);
+        sceKernelFreeMemBlock(block);
+        pixels = NULL;
+        block = -1;
         unavailable = 1;
     } else {
         host_log("  loading screen displayed");

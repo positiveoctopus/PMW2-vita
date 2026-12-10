@@ -33,6 +33,7 @@ python3 -I tools/pmw2/gen_patch_imports.py work/PMW2_flat.exe.imports.json work/
 python3 -I tools/pmw2/apply_overrides.py runtime/pmw2/overrides.txt "$GUEST_SRC"
 # Forest 1 profiling identified the transforms; the load watchdog identified the DXT color decoder.
 python3 -I tools/pe2xrecomp/x87_regs.py "$GUEST_SRC" --only sub_005493B0 sub_005495F0 sub_00594805 sub_00593A0D
+python3 -I tools/pmw2/clear_vertex_scratch.py "$GUEST_SRC"
 if [ "${PROFILE:-0}" = "1" ]; then
   python3 -I tools/pe2xrecomp/prof_marks.py "$GUEST_SRC" "$OUT/split"
   GUEST_SRC=$OUT/split

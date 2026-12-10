@@ -483,3 +483,27 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   Hardware impact and frame pacing are unmeasured. Owner is pausing the project.
 - Private package `PMW2-auto-frameskip.vpk`, SHA-256 `76c90e7fa9bb356be13eb0e32268a0ebc07b52c0d01236f5e13eccca9ba5246f`. Verified archive,
   title ID, flat image, and local download. Rollback `PMW2-submit-opt.vpk`.
+
+## Combined normal build after automatic frameskip
+
+- The Vita diagnostic journal sampled `0x0055F690` at about 6% and
+  `0x00560540` at about 3% of running game-thread samples in the slow window.
+  Both clear a vertex workspace via translated REP STOSD. The targeted
+  `clear_vertex_scratch.py` pass uses native bulk zeroing only for forward,
+  non-wrapping zero fills and leaves the original loop for other cases.
+  The pass is idempotent and is used by both Linux and Vita builds.
+- 2,000 workspace-fill cases matched memory contents and the ending address.
+  Linux reached Forest 1 with the rewritten guest and frameskip enabled,
+  without OpenGL errors. The test validates execution, and the hardware
+  frame-rate effect of native bulk zeroing remains unmeasured.
+- Suppress recurring position-change, sound-count and PCommitSet debug lines
+  before formatting the journal. Keep the rest of the journal and allow
+  restoring those messages via an empty `ux0:data/pmw2/verbose_game_log`.
+  The named messages accounted for 1,592 lines in the last normal journal
+  and 5,031 in the longer game-thread test. The Linux smoke test confirmed
+  their absence in the normal mode.
+- The loading-screen allocation tries uncached main memory if CDRAM is full.
+  It frees the new buffer if the display API rejects it. A mocked platform
+  test exercised CDRAM, main-memory fallback, allocation failure and display
+  rejection. Whether the Vita display accepts this fallback is unverified.
+  The loading duration baseline remains the normal Vita journals.

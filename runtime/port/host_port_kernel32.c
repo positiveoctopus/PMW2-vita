@@ -1030,7 +1030,21 @@ static void w_ExitProcess(void) {
 static void w_TerminateProcess(void) { host_log("TerminateProcess(code %u)", ARG(1)); host_os_exit((int)ARG(1)); }
 static void w_FatalAppExitA(void) { host_fatal("FatalAppExitA : %s", S(ARG(1))); }
 static void w_DebugBreak(void) { host_fatal("DebugBreak appelé par le jeu"); }
-static void w_OutputDebugStringA(void) { host_log("  [jeu] %s", S(ARG(0))); STDCALL_RET(1, 0); }
+static int s_guest_chatty_log;
+
+static int routine_guest_message(const char *text) {
+    return strncmp(text, "pos change", 10) == 0 ||
+           strncmp(text, "PCommitSet", 10) == 0 ||
+           strncmp(text, "active2DsoundCount-----", 22) == 0 ||
+           strncmp(text, "active3DsoundCount-----", 22) == 0;
+}
+
+static void w_OutputDebugStringA(void) {
+    const char *text = S(ARG(0));
+    if (s_guest_chatty_log || !routine_guest_message(text))
+        host_log("  [jeu] %s", text);
+    STDCALL_RET(1, 0);
+}
 static void w_SetUnhandledExceptionFilter(void) { STDCALL_RET(1, 0); }
 static void w_UnhandledExceptionFilter(void) { host_fatal("UnhandledExceptionFilter : exception non gérée dans le jeu"); }
 static void w_RaiseException(void) { host_fatal("RaiseException(code 0x%08X)", ARG(0)); }
@@ -1389,6 +1403,9 @@ void host_port_watchdog_start(void) {
 }
 
 void host_port_kernel32_init(void) {
+    char path[512];
+    host_os_data_path("verbose_game_log", path, sizeof path);
+    s_guest_chatty_log = host_os_stat(path, NULL, NULL) == 0;
     s_misc_lock = host_lock_create();
     host_os_wake_init();
     s_cmdline = host_strdup("\"PMW2.exe\"");
