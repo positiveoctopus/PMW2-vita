@@ -916,6 +916,7 @@ typedef struct { uint32_t type, size; } CmdHdr;
 enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX, CMD_FREE_VERTEX };
 typedef struct { CmdHdr h; uint32_t state, transforms; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
                  uint32_t soff[16], sstride[16], borrowed;
+                 uint64_t bounds_serial;
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
                  uint64_t vertex_serial;
                  uint32_t vertex_offset;
@@ -1000,6 +1001,17 @@ static uint8_t *resident_vertex_data(uint64_t serial, uint32_t offset, uint32_t 
 #endif
 typedef struct { float min[3], max[3]; } DrawBounds;
 
+enum { BOUNDS_CACHE_SIZE = 2048 };
+static struct {
+    uint64_t serial;
+    const uint8_t *positions;
+    uint32_t stride, count;
+    DrawBounds bounds;
+} s_bounds_cache[BOUNDS_CACHE_SIZE];
+static uint32_t s_bounds_hits, s_bounds_misses;
+static uint64_t s_bounds_vertices;
+
+
 static void scan_bounds(DrawBounds *bounds, const uint8_t *positions,
                         uint32_t stride, uint32_t count, int padded) {
 #if defined(__ARM_NEON)
@@ -1065,6 +1077,35 @@ static void scan_bounds(DrawBounds *bounds, const uint8_t *positions,
 
 /* A recorded state is immutable until its command list completes. */
 static const RTransforms *s_matrix_state;
+static DrawBounds draw_bounds(const uint8_t *positions, uint32_t stride, uint32_t count,
+                              int padded, uint64_t serial) {
+    DrawBounds bounds;
+    if (!serial) {
+        scan_bounds(&bounds, positions, stride, count, padded);
+        return bounds;
+    }
+
+    uintptr_t address = (uintptr_t)positions >> 2;
+    uint32_t hash = (uint32_t)serial * 2654435761u
+        ^ (uint32_t)address * 2246822519u ^ count * 3266489917u ^ stride;
+    unsigned slot = (hash ^ (hash >> 16)) & (BOUNDS_CACHE_SIZE - 1);
+    if (s_bounds_cache[slot].serial == serial && s_bounds_cache[slot].positions == positions &&
+        s_bounds_cache[slot].stride == stride && s_bounds_cache[slot].count == count) {
+        ++s_bounds_hits;
+        s_bounds_vertices += count;
+        return s_bounds_cache[slot].bounds;
+    }
+
+    ++s_bounds_misses;
+    scan_bounds(&bounds, positions, stride, count, padded);
+    s_bounds_cache[slot].serial = serial;
+    s_bounds_cache[slot].positions = positions;
+    s_bounds_cache[slot].stride = stride;
+    s_bounds_cache[slot].count = count;
+    s_bounds_cache[slot].bounds = bounds;
+    return bounds;
+}
+
 static float s_world_view[16], s_clip_matrix[16];
 static int s_clip_matrix_ready;
 
@@ -1104,9 +1145,9 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     }
     const float *WV = s_world_view;
     if (!L.rhw && count >= 4) {
-        DrawBounds bounds;
         int padded = positions_ready || (bounds_stride >= 16 && a->offset <= bounds_stride - 16);
-        scan_bounds(&bounds, positions, bounds_stride, count, padded);
+        DrawBounds bounds = draw_bounds(positions, bounds_stride, count, padded,
+                                        positions_ready ? 0 : c->bounds_serial);
         const float *mn = bounds.min, *mx = bounds.max;
         if (!s_clip_matrix_ready) {
             mat_mul(WV, T->proj, s_clip_matrix);
@@ -1749,6 +1790,8 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
         uint32_t vb = up_vdata && s == 0 ? 0 : g_d3d.stream[s].vb;
         c.soff[s] = rec_draw_buffer(&c, 1u << s, vb ? &g_d3d_res[vb - 1] : NULL,
                                sbase[s] + first * c.sstride[s], n);
+        if (vb && (c.borrowed & (1u << s)) && s == (unsigned)c.L.a[A_POS].stream)
+            c.bounds_serial = g_d3d_res[vb - 1].vertex_serial;
     }
     if (indexed) {
         uint32_t ib = up_idata, fmt = up_ifmt;
@@ -1812,6 +1855,12 @@ static void exec_arena(Arena *a) {
             uint64_t t0 = host_os_perf_counter();
             d3d_gl_apply_gamma();
             d3d_gl_frame_check(present->frame);
+            if (present->frame % 120u == 0 && (s_bounds_hits || s_bounds_misses)) {
+                host_log("  visibility bounds: %u reused, %u scanned, %llu vertex reads avoided",
+                         s_bounds_hits, s_bounds_misses, (unsigned long long)s_bounds_vertices);
+                s_bounds_hits = s_bounds_misses = 0;
+                s_bounds_vertices = 0;
+            }
             uint32_t input_to_submit = present->jump_sample ? host_os_ticks_ms() - present->jump_sample : 0;
             for (int i = 0; i < D3D_GL_TIMINGS; i++) {
                 __atomic_fetch_add(&g_gl_t[i], s_gl_t[i], __ATOMIC_RELAXED);

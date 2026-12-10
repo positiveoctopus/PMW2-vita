@@ -485,9 +485,7 @@ static void cb_UnlockRect(void) { D3DRes *r = res_of(ARG(0)); if (r) { r->locked
 static void cb_AddDirtyRect(void) { STDCALL_RET(3, S_OK_); }
 
 /* ===================== Vertex and index buffers ===================== */
-#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
 static uint64_t s_vertex_serial;
-#endif
 uint64_t g_d3d_vertex_rotation_bytes;
 uint32_t g_d3d_vertex_rotations;
 static void bf_Lock(void) {
@@ -517,9 +515,7 @@ static void bf_Unlock(void) {
     D3DRes *r = res_of(ARG(0));
     if (r) {
         r->locked = 0; r->version++;
-#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
         if (r->kind == RES_VB) r->vertex_serial = ++s_vertex_serial;
-#endif
         static int dbg = -1; if (dbg < 0) dbg = getenv("PMW2_VBHASH") != NULL;
         if (dbg && r->kind == RES_VB) {
             static uint64_t h_last[D3D_MAX_RES]; static uint32_t same, diff, bsame, bdiff;
@@ -819,9 +815,7 @@ static int buffer_new(int kind, uint32_t size, uint32_t usage, uint32_t fvf_or_f
     r->size = size; r->usage = usage; r->pool = pool;
     if (kind == RES_VB) {
         r->fvf = fvf_or_fmt;
-#if defined(__vita__) && defined(PMW2_GPU_VERTICES)
         r->vertex_serial = ++s_vertex_serial;
-#endif
     } else r->fmt = fvf_or_fmt;
     r->data = host_alloc(size ? size : 4u, 1);
     s_buf_bytes += size;

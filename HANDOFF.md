@@ -664,3 +664,28 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   The next shadow comparison needs cache-hit classification, the draw's
   actual transforms, and protection for the later code using the cached
   vertex buffer. Runtime culling is still unmodified.
+
+## Reuse vertex bounds on the renderer
+
+- Bound vertex-buffer geometry can reuse object-space bounds while the
+  immutable backing generation, position address, stride, and vertex
+  count match. New allocations and Unlock advance the generation. The
+  2,048-entry renderer cache takes about 96 KiB on Vita. Copied and
+  converted inputs still use the existing scan. The clip-matrix test,
+  draw order and frameskip continue as before.
+- In one Forest 1 Linux interval, 34,140 of 41,674 eligible bounds
+  requests hit the cache (81.9%), avoiding 7,071,258 position reads.
+  An independent scratch run rescanned every reported cache hit
+  and compared all six bounds values. It reached Forest 1 with no
+  mismatches and no reported GL errors. A focused test also compared
+  40,000 cache results across changes in range and generation.
+- The ARM code for the isolated bounds lookup/scan on an emulated
+  Cortex-A9 returned bit-identical bounds on the sampled aligned
+  meshes. At 207 vertices, the existing scan took 2,319 instructions,
+  a miss took 2,392, and a hit took 68. These are isolated instruction
+  counts. Timing and actual FPS on the Vita remain unmeasured.
+- This change saves renderer work. Guest-side early scene culling
+  remains a separate unresolved experiment. The `copy_vertices` marker
+  continues to restore snapshot recording and bypasses bounds reuse.
+- Private package `PMW2-bounds-cache.vpk`, SHA-256 `4429c0490a1c9176246a275cbe50e62d01b46a55e3d8d86af5bc1261b0486195`.
+- Rollback package `PMW2-direct-indices.vpk`.
