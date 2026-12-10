@@ -624,3 +624,21 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   source, its coordinate space, and that skipping the draw preserves
   required state updates. Keep normal submission wherever those
   conditions cannot be established. No runtime patch is enabled.
+
+### Scene group observation on Linux
+
+- A scratch probe assigned a group ID to each call to guest dispatch
+  `0x00560B40` and passed it through the draw command to the native renderer.
+  It counted groups with at least one draw and no survivors under the
+  existing renderer visibility check. Normal drawing was preserved.
+- After loading Forest 1, the interval from 30,000 to 50,000 observed
+  groups contained 6,422 fully rejected groups (32.1%) accounting for
+  14,545 draw commands. The smoke run reached gameplay with no reported
+  GL errors. This measures opportunity under the existing renderer test,
+  before any independent upstream bounds test or on-device timing.
+- The guest dispatcher writes flags, can call `0x0055DBC0` after geometry
+  processing, and calls `0x0055E400` on exit. A whole-function bypass can
+  skip these effects. Keep the existing dispatch and identify a geometry
+  preparation stage whose input bounds and omitted work can be verified
+  before activating an early reject. Coverage so far includes Forest 1
+  and menu transitions, with no second gameplay level sampled.
