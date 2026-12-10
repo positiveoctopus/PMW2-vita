@@ -582,3 +582,30 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   comparison. Linux can use `PMW2_COPY_VERTICES=1`.
 - Private package `PMW2-direct-vertices.vpk`, SHA-256 `c7367720f130fe7dc3c0725f26fedf289a58bc543b29e493ecf931c2dd389c89`.
 - Rollback package `PMW2-split-state.vpk`.
+
+## Direct index buffers and gameplay logging
+
+- The owner's direct-vertex journal recorded 826 draws/frame, 15.3 game
+  FPS, 65.3 ms game time, and 0.0 ms waiting on the renderer. The renderer
+  reported 42.2 ms drawing and 0.3 ms flip/GPU wait. Geometry copy sampling
+  fell from about 13.7 to 4.7 ms per sampled frame on similar draw counts.
+  The low-FPS spot remained around 8 visible FPS with frameskip. One GL
+  error was counted, and the excerpt lacks the first error code.
+- Extend the existing render-list buffer lifetime to bound index buffers.
+  The game thread avoids copying an eligible index range into the list.
+  The renderer reads the retained bytes and still validates and rebases
+  the indices into its own draw storage. Immediate draws and unsuitable
+  ranges keep the copy path. The existing `copy_vertices` marker disables
+  direct access for both types of buffers.
+- Suppress routine `play snd=` and `Sound SND_` journal lines alongside the
+  existing debug filter. `verbose_game_log` restores them. Positional
+  sound processing and playback continue as before.
+- Checked index buffer lifetime on full discard, partial writes and
+  completed lists using the production lock body. No on-device timing is
+  available for this change. Attaining a 33.3 ms gameplay budget still
+  needs attribution of the time outside recorded draw submission.
+- Checked direct index ranges, duplicate accounting, locked and disabled
+  fallback. Linux reached Forest 1 with indexed draws and no reported GL
+  errors. The two routine audio messages were absent from the log.
+- Rollback package `PMW2-direct-vertices.vpk`.
+- Private package `PMW2-direct-indices.vpk`, SHA-256 `af6e9c3a217ff1903a3ae6c94822b4fff044b49f0d4e862bf40f0807c3e583d9`.

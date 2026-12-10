@@ -493,7 +493,7 @@ uint32_t g_d3d_vertex_rotations;
 static void bf_Lock(void) {
     D3DRes *r = res_of(ARG(0));
     if (!r) { STDCALL_RET(5, D3DERR_INVALIDCALL_); return; }
-    if (r->kind == RES_VB && d3d_gl_vertex_in_use(r->vertex_epoch)) {
+    if ((r->kind == RES_VB || r->kind == RES_IB) && d3d_gl_vertex_in_use(r->vertex_epoch)) {
         uint32_t previous = r->data;
         /* A full DISCARD lock may drop the previous contents. Partial and
          * ordinary locks preserve every byte outside the writes. */

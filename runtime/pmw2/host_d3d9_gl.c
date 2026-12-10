@@ -1081,6 +1081,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         s_nrm = realloc(s_nrm, 12u * s_vtx_cap);
         s_c1 = realloc(s_c1, 4u * s_vtx_cap);
     }
+#define BORROWED_INDICES (1u << 16)
 #define STREAM(stream) ((c->borrowed & (1u << (stream))) ? (const uint8_t *)G2H(c->soff[stream]) : base + c->soff[stream])
 #define SRC(a) (STREAM((a)->stream) + (a)->offset)
     const Attr *a = &L.a[A_POS];
@@ -1247,16 +1248,18 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         idx = s_idx;
 #endif
         int32_t off = c->ioff;
+        const uint8_t *indices = c->borrowed & BORROWED_INDICES
+            ? (const uint8_t *)G2H(c->idata) : base + c->idata;
         uint32_t last = count - 1;
         if (fmt != 102) {
-            const uint16_t *src = (const uint16_t *)(base + c->idata);
+            const uint16_t *src = (const uint16_t *)indices;
             if (off == 0) for (uint32_t i = 0; i < nv; i++) { uint32_t x = src[i]; idx[i] = (uint16_t)(x > last ? last : x); }
             else for (uint32_t i = 0; i < nv; i++) {
                 int32_t v = (int32_t)src[i] + off;
                 idx[i] = (uint16_t)(v < 0 ? 0 : (uint32_t)v > last ? last : (uint32_t)v);
             }
         } else {
-            const uint32_t *src = (const uint32_t *)(base + c->idata);
+            const uint32_t *src = (const uint32_t *)indices;
             for (uint32_t i = 0; i < nv; i++) {
                 int32_t v = (int32_t)src[i] + off;
                 idx[i] = (uint16_t)(v < 0 ? 0 : (uint32_t)v > last ? last : (uint32_t)v);
@@ -1465,18 +1468,18 @@ void d3d_gl_retire_vertex(uint32_t address) {
     command->address = address;
 }
 
-static uint32_t rec_vertex(CmdDraw *draw, unsigned stream, D3DRes *buffer,
-                           uint32_t address, uint32_t bytes) {
+static uint32_t rec_draw_buffer(CmdDraw *draw, uint32_t mask, D3DRes *buffer,
+                                uint32_t address, uint32_t bytes) {
     Arena *arena = &s_arena[s_rec];
-    if (s_borrow_vertices && buffer && buffer->kind == RES_VB && !buffer->locked &&
-        address >= buffer->data && address - buffer->data <= buffer->size &&
+    if (s_borrow_vertices && buffer && (buffer->kind == RES_VB || buffer->kind == RES_IB) &&
+        !buffer->locked && address >= buffer->data && address - buffer->data <= buffer->size &&
         bytes <= buffer->size - (address - buffer->data) &&
         (buffer->vertex_epoch == s_record_epoch || buffer->size <= BORROW_LIMIT - arena->vertex_bytes)) {
         if (buffer->vertex_epoch != s_record_epoch) {
             arena->vertex_bytes += buffer->size;
             buffer->vertex_epoch = s_record_epoch;
         }
-        draw->borrowed |= 1u << stream;
+        draw->borrowed |= mask;
         s_borrowed_bytes += bytes;
         return address;
     }
@@ -1744,12 +1747,12 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
         unsigned s = (unsigned)__builtin_ctz(streams);
         uint32_t n = c.sstride[s] ? c.count * c.sstride[s] : 64u;
         uint32_t vb = up_vdata && s == 0 ? 0 : g_d3d.stream[s].vb;
-        c.soff[s] = rec_vertex(&c, s, vb ? &g_d3d_res[vb - 1] : NULL,
+        c.soff[s] = rec_draw_buffer(&c, 1u << s, vb ? &g_d3d_res[vb - 1] : NULL,
                                sbase[s] + first * c.sstride[s], n);
     }
     if (indexed) {
         uint32_t ib = up_idata, fmt = up_ifmt;
-        const D3DRes *buffer = NULL;
+        D3DRes *buffer = NULL;
         if (!up_idata) {
             if (!g_d3d.ib) return;
             buffer = &g_d3d_res[g_d3d.ib - 1];
@@ -1758,7 +1761,8 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
         }
         c.ifmt = fmt;
         c.ioff = (up_idata ? 0 : base_vertex) - (int32_t)first;
-        c.idata = rec_buffer(buffer, ib, c.nv * (fmt == 102 ? 4u : 2u));
+        c.idata = rec_draw_buffer(&c, BORROWED_INDICES, buffer, ib,
+                                  c.nv * (fmt == 102 ? 4u : 2u));
     }
     uint32_t o = arena_reserve(CMD_DRAW, sizeof c - sizeof(CmdHdr));
     c.h.type = CMD_DRAW; c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
@@ -1910,7 +1914,7 @@ void d3d_gl_present(uint32_t frame) {
         host_log("  automatic frameskip: %s", s_frame_skip.enabled ? "enabled below 15 FPS" : "disabled");
         host_os_data_path("copy_vertices", path, sizeof path);
         s_borrow_vertices = s_threaded && !getenv("PMW2_COPY_VERTICES") && host_os_stat(path, &dir, &sz) != 0;
-        host_log("  direct vertex buffers: %s", s_borrow_vertices ? "enabled" : "disabled");
+        host_log("  direct vertex/index buffers: %s", s_borrow_vertices ? "enabled" : "disabled");
         g_gl_thread_on = s_threaded;
         host_log("  renderer: %s", s_threaded ? "own thread (second core), one frame behind the game" : "on the game thread");
     }
@@ -1932,7 +1936,7 @@ void d3d_gl_present(uint32_t frame) {
     }
     s_submit_sample = (frame % 17u == 0);
     if ((s_borrowed_bytes || g_d3d_vertex_rotations) && frame % 120u == 0) {
-        host_log("  direct vertex buffers: %llu KiB referenced, %u rotations, %llu KiB copied at lock",
+        host_log("  direct vertex/index buffers: %llu KiB referenced, %u rotations, %llu KiB copied at lock",
                  (unsigned long long)(s_borrowed_bytes >> 10), g_d3d_vertex_rotations,
                  (unsigned long long)(g_d3d_vertex_rotation_bytes >> 10));
         s_borrowed_bytes = g_d3d_vertex_rotation_bytes = 0;

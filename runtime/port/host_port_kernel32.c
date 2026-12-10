@@ -1035,6 +1035,8 @@ static int s_guest_chatty_log;
 static int routine_guest_message(const char *text) {
     return strncmp(text, "pos change", 10) == 0 ||
            strncmp(text, "PCommitSet", 10) == 0 ||
+           strncmp(text, "play snd=", 9) == 0 ||
+           strncmp(text, "Sound SND_", 10) == 0 ||
            strncmp(text, "active2DsoundCount-----", 22) == 0 ||
            strncmp(text, "active3DsoundCount-----", 22) == 0;
 }
