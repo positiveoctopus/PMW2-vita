@@ -1463,8 +1463,7 @@ static uint32_t rec_data(const void *p, uint32_t n) {       /* payload offset */
     return o;
 }
 
-/* Sample complete, rendered frames on the game thread. The odd stride
- * avoids sampling just one side of the alternating frameskip schedule. */
+/* Sample complete frames on the game thread. */
 static int s_submit_sample;
 static struct {
     uint64_t draw, geometry, state, wait, bytes;
@@ -1573,42 +1572,8 @@ static uint32_t rec_transforms(void) {
     return a->transforms;
 }
 
-/* Use game Present intervals, excluding long stalls such as level loads.
- * Hysteresis prevents toggling near 15 FPS. Never skip two in a row. */
-typedef struct {
-    uint32_t last, average, samples;
-    int enabled, active;
-} FrameSkip;
-static FrameSkip s_frame_skip;
-static int s_frame_started, s_skip_frame, s_skip_next;
-static uint32_t s_skipped_frames;
-
-static int frameskip_next(FrameSkip *skip, uint32_t now, int skipped) {
-    uint32_t elapsed = now - skip->last;
-    if (!skip->last || elapsed > 250u) {
-        skip->average = skip->samples = 0;
-        skip->active = 0;
-    } else {
-        /* Use fixed point so rounding cannot hold the filter at the threshold. */
-        skip->average = skip->samples ? (7u * skip->average + 256u * elapsed) / 8u : 256u * elapsed;
-        if (skip->samples < 6u) ++skip->samples;
-        if (skip->samples >= 6u) {
-            if (skip->average >= 67u * 256u) skip->active = 1;
-            else if (skip->average <= 59u * 256u) skip->active = 0;
-        }
-    }
-    skip->last = now;
-    return skip->enabled && skip->active && !skipped;
-}
-
 void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) {
     if (!s_ready || s_skip_rt) return;
-    if (!s_frame_started) {
-        s_frame_started = 1;
-        s_skip_frame = s_skip_next && (!count || !rects) && (flags & 3u) == 3u &&
-                       host_os_ticks_ms() - s_frame_skip.last <= 250u;
-    }
-    if (s_skip_frame) return;
     if (!ensure((uint32_t)(sizeof(CmdClear) + sizeof(RState) + 64u + (rects ? 16u * count : 0u)))) return;
     CmdClear c = {{CMD_CLEAR, 0}, rec_state(), rects ? count : 0, 0, flags, color, stencil, z};
     if (c.count) c.rects = rec_data(G2H(rects), 16u * c.count);
@@ -1702,8 +1667,6 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
     if (s_skip_rt) { g_gl_dbg[1]++; return; }
-    s_frame_started = 1;
-    if (s_skip_frame) return;
     CmdDraw c = {0};
     uint32_t used = 1;
     if (g_d3d.decl) {
@@ -1815,7 +1778,7 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
 
 void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
-    uint64_t begin = s_submit_sample && !s_skip_frame ? host_os_perf_counter() : 0;
+    uint64_t begin = s_submit_sample ? host_os_perf_counter() : 0;
     uint64_t before_wait = g_gl_wait_ticks;
     rec_draw(type, base_vertex, min_index, num_vertices, start, prims, indexed,
              up_vdata, up_stride, up_idata, up_ifmt);
@@ -1958,9 +1921,6 @@ void d3d_gl_present(uint32_t frame) {
             }
             fclose(distance);
         }
-        host_os_data_path("no_frameskip", path, sizeof path);
-        s_frame_skip.enabled = !getenv("PMW2_NO_FRAMESKIP") && host_os_stat(path, &dir, &sz) != 0;
-        host_log("  automatic frameskip: %s", s_frame_skip.enabled ? "enabled below 15 FPS" : "disabled");
         host_os_data_path("copy_vertices", path, sizeof path);
         s_borrow_vertices = s_threaded && !getenv("PMW2_COPY_VERTICES") && host_os_stat(path, &dir, &sz) != 0;
         host_log("  direct vertex/index buffers: %s", s_borrow_vertices ? "enabled" : "disabled");
@@ -1971,7 +1931,7 @@ void d3d_gl_present(uint32_t frame) {
         host_log("  draw distance: %u submissions skipped in the last interval", s_distance_skips);
         s_distance_skips = 0;
     }
-    if (s_submit_sample && !s_skip_frame && s_submit_stats.draws)
+    if (s_submit_sample && s_submit_stats.draws)
         ++s_submit_stats.frames;
     if (frame % 120u == 0 && s_submit_stats.frames) {
         double ms = 1000.0 / (double)host_os_perf_frequency() / s_submit_stats.frames;
@@ -1990,32 +1950,6 @@ void d3d_gl_present(uint32_t frame) {
                  (unsigned long long)(g_d3d_vertex_rotation_bytes >> 10));
         s_borrowed_bytes = g_d3d_vertex_rotation_bytes = 0;
         g_d3d_vertex_rotations = 0;
-    }
-    int skipped = s_skip_frame;
-    s_frame_started = s_skip_frame = 0;
-    if (s_frame_skip.enabled) {
-        uint32_t now = host_os_ticks_ms();
-        if (skipped) {
-            uint32_t elapsed = now - s_frame_skip.last;
-            if (elapsed < 33u) {
-                host_os_sleep_ms(33u - elapsed);
-                now = host_os_ticks_ms();
-            }
-        }
-        int active = s_frame_skip.active;
-        s_skip_next = frameskip_next(&s_frame_skip, now, skipped);
-        if (active != s_frame_skip.active)
-            host_log("  automatic frameskip: %s", s_frame_skip.active ? "active" : "inactive");
-        if (skipped) ++s_skipped_frames;
-        if (frame % 120u == 0 && s_skipped_frames) {
-            host_log("  automatic frameskip: %u visual frames skipped in the last interval", s_skipped_frames);
-            s_skipped_frames = 0;
-        }
-    }
-    if (skipped) {
-        /* Texture releases must still execute in order. */
-        if (s_arena[s_rec].len) handoff();
-        return;
     }
     CmdPresent c = {{CMD_PRESENT, 0}, frame, pmw2_jump_sample(frame)};
     uint32_t o = arena_reserve(CMD_PRESENT, sizeof c - sizeof(CmdHdr));

@@ -53,11 +53,15 @@ _Static_assert(D3D_MAX_RES % (RES_WORD_BITS * RES_WORD_BITS) == 0 && RES_GROUPS 
 static uint32_t s_res_used[RES_WORDS] = {1u};  /* index zero is reserved */
 static uint32_t s_res_full_words[RES_GROUPS];
 static uint32_t s_res_full_groups;
+static unsigned s_live_resources[RES_SWAPCHAIN + 1];
 
 static int res_new(int kind) {
     host_lock_enter(s_lock);
     uint32_t available = ~s_res_full_groups & (UINT32_MAX >> (32 - RES_GROUPS));
     if (!available) {
+        host_log("D3D live resources: textures %u, cubes %u, surfaces %u, vertex buffers %u, index buffers %u",
+                 s_live_resources[RES_TEXTURE], s_live_resources[RES_CUBE], s_live_resources[RES_SURFACE],
+                 s_live_resources[RES_VB], s_live_resources[RES_IB]);
         host_lock_leave(s_lock);
         host_fatal("[RAM-bound: too many D3D resources] more than %d Direct3D resources", D3D_MAX_RES);
     }
@@ -73,6 +77,7 @@ static int res_new(int kind) {
     int i = (int)(word * RES_WORD_BITS + bit);
     memset(&g_d3d_res[i], 0, sizeof g_d3d_res[i]);
     g_d3d_res[i].kind = kind;
+    ++s_live_resources[kind];
     host_lock_leave(s_lock);
     return i;
 }
@@ -86,7 +91,7 @@ static uint32_t obj_new(const char *iface, HostShim *t, int n, int res) {
 }
 static inline D3DRes *res_of(uint32_t obj) {
     uint32_t i = MEM32(obj + 8);
-    return i && i < D3D_MAX_RES ? &g_d3d_res[i] : NULL;
+    return i && i < D3D_MAX_RES && g_d3d_res[i].obj == obj ? &g_d3d_res[i] : NULL;
 }
 static inline int idx_of(uint32_t obj) { return obj ? (int)MEM32(obj + 8) : 0; }
 static inline uint32_t obj_of(uint32_t idx1) { return idx1 ? g_d3d_res[idx1 - 1].obj : 0; }
@@ -94,6 +99,10 @@ static inline uint32_t obj_of(uint32_t idx1) { return idx1 ? g_d3d_res[idx1 - 1]
 static uint64_t s_tex_bytes, s_buf_bytes;
 static void res_free(int i) {
     D3DRes *r = &g_d3d_res[i];
+    if (r->kind == RES_TEXTURE || r->kind == RES_CUBE) {
+        for (int k = 0; k < 6 * D3D_MAX_LEVELS; ++k)
+            if (r->surf[k]) res_free(idx_of(r->surf[k]));
+    }
     for (int k = 0; k < 6 * D3D_MAX_LEVELS; k++) if (r->mem[k] && r->parent == 0) { s_tex_bytes -= host_size(r->mem[k]); host_free(r->mem[k]); }
     if (r->data) {
         s_buf_bytes -= host_size(r->data);
@@ -103,6 +112,9 @@ static void res_free(int i) {
     unsigned word = (unsigned)i / RES_WORD_BITS;
     unsigned group = word / RES_WORD_BITS;
     host_lock_enter(s_lock);
+    --s_live_resources[r->kind];
+    if (r->obj) MEM32(r->obj + 8) = UINT32_MAX;
+    r->obj = 0;
     r->kind = RES_FREE;
     s_res_used[word] &= ~(1u << ((unsigned)i % RES_WORD_BITS));
     s_res_full_words[group] &= ~(1u << (word % RES_WORD_BITS));
@@ -110,21 +122,39 @@ static void res_free(int i) {
     host_lock_leave(s_lock);
 }
 
-static void any_AddRef(void) { uint32_t o = ARG(0); STDCALL_RET(1, ++MEM32(o + 4)); }
-static void any_Release(void) {
-    uint32_t o = ARG(0), n = MEM32(o + 4);
-    if (n) n--;
-    MEM32(o + 4) = n;
-    if (!n) {
-        int i = idx_of(o);
-        if (i > 0 && i < D3D_MAX_RES && g_d3d_res[i].kind != RES_FREE && g_d3d_res[i].parent == 0) {
-            if (s_gfx_ok && (g_d3d_res[i].kind == RES_TEXTURE || g_d3d_res[i].kind == RES_CUBE)) d3d_gl_release_texture(i);
-            res_free(i);
-        }
-    }
-    STDCALL_RET(1, n);
+static uint32_t resource_addref(uint32_t obj) {
+    D3DRes *r = res_of(obj);
+    if (r && r->parent && !MEM32(obj + 4))
+        ++MEM32(g_d3d_res[r->parent - 1].obj + 4);
+    return ++MEM32(obj + 4);
 }
-static void any_QueryInterface(void) { MEM32(ARG(2)) = ARG(0); MEM32(ARG(0) + 4)++; STDCALL_RET(3, S_OK_); }
+
+static uint32_t resource_release(uint32_t obj) {
+    uint32_t n = MEM32(obj + 4);
+    if (!n) return 0;
+    MEM32(obj + 4) = --n;
+    if (n) return n;
+    D3DRes *r = res_of(obj);
+    if (!r) return 0;
+    if (r->parent) {
+        resource_release(g_d3d_res[r->parent - 1].obj);
+    } else {
+        int i = idx_of(obj);
+        if (s_gfx_ok && (r->kind == RES_TEXTURE || r->kind == RES_CUBE))
+            d3d_gl_release_texture(i);
+        res_free(i);
+    }
+    return 0;
+}
+
+static void any_AddRef(void) { STDCALL_RET(1, resource_addref(ARG(0))); }
+static void any_Release(void) { STDCALL_RET(1, resource_release(ARG(0))); }
+static void any_QueryInterface(void) {
+    uint32_t o = ARG(0);
+    MEM32(ARG(2)) = o;
+    resource_addref(o);
+    STDCALL_RET(3, S_OK_);
+}
 static uint32_t s_device;
 static void any_GetDevice(void) { if (ARG(1)) MEM32(ARG(1)) = s_device; STDCALL_RET(2, S_OK_); }
 static void any_SetPrivateData(void) { STDCALL_RET(5, S_OK_); }
@@ -404,8 +434,9 @@ static uint32_t level_surface(int ti, int face, int level) {
         r->fmt = t->fmt; r->w = t->lw[level]; r->h = t->lh[level]; r->usage = t->usage; r->pool = t->pool;
         r->parent = ti + 1; r->level = level; r->face = face;
         t->surf[k] = obj_new("IDirect3DSurface9", s_surf_t, gen_stubs_IDirect3DSurface9_count, i);
-        MEM32(t->surf[k] + 4) = 1000000u;      /* owned by the texture */
+        MEM32(t->surf[k] + 4) = 0;            /* cached by the texture */
     }
+    resource_addref(t->surf[k]);
     return t->surf[k];
 }
 
@@ -942,7 +973,15 @@ static void dv_LightEnable(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; if (
 static void dv_GetLightEnable(void) { MEM32(ARG(2)) = ARG(1) < 8 ? g_d3d.light_on[ARG(1)] : 0; DEV_OK(3); }
 static void dv_SetClipPlane(void) { if (ARG(1) < 6) memcpy(g_d3d.clip[ARG(1)], G2H(ARG(2)), 16); DEV_OK(3); }
 static void dv_GetClipPlane(void) { if (ARG(1) < 6) memcpy(G2H(ARG(2)), g_d3d.clip[ARG(1)], 16); DEV_OK(3); }
-static void dv_SetRenderState(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; if (ARG(1) < 256) g_d3d.rs[ARG(1)] = ARG(2); g_d3d_frame.sets++; DEV_OK(3); }
+static void dv_SetRenderState(void) {
+    uint32_t state = ARG(1), value = ARG(2);
+    if (state < 256 && g_d3d.rs[state] != value) {
+        g_d3d.rs[state] = value;
+        g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+    }
+    g_d3d_frame.sets++;
+    DEV_OK(3);
+}
 static void dv_GetRenderState(void) { MEM32(ARG(2)) = ARG(1) < 256 ? g_d3d.rs[ARG(1)] : 0; DEV_OK(3); }
 
 static int s_recording;     /* Begin/EndStateBlock */
@@ -969,16 +1008,35 @@ static uint32_t stage(uint32_t s) { return s >= 257 && s <= 260 ? s - 257 + 12 :
 static void dv_SetTexture(void) {
     uint32_t s = stage(ARG(1));
     if (s < 16) {
-        g_d3d.tex[s] = ARG(2) ? (uint32_t)idx_of(ARG(2)) + 1u : 0;
-        if (s < 2) g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+        uint32_t texture = ARG(2) ? (uint32_t)idx_of(ARG(2)) + 1u : 0;
+        if (g_d3d.tex[s] != texture) {
+            g_d3d.tex[s] = texture;
+            if (s < 2) g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+        }
     }
     g_d3d_frame.sets++;
     DEV_OK(3);
 }
 static void dv_GetTextureStageState(void) { MEM32(ARG(3)) = ARG(1) < 8 && ARG(2) < 33 ? g_d3d.tss[ARG(1)][ARG(2)] : 0; DEV_OK(4); }
-static void dv_SetTextureStageState(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; if (ARG(1) < 8 && ARG(2) < 33) g_d3d.tss[ARG(1)][ARG(2)] = ARG(3); g_d3d_frame.sets++; DEV_OK(4); }
+static void dv_SetTextureStageState(void) {
+    uint32_t stage_index = ARG(1), state = ARG(2), value = ARG(3);
+    if (stage_index < 8 && state < 33 && g_d3d.tss[stage_index][state] != value) {
+        g_d3d.tss[stage_index][state] = value;
+        g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+    }
+    g_d3d_frame.sets++;
+    DEV_OK(4);
+}
 static void dv_GetSamplerState(void) { uint32_t s = stage(ARG(1)); MEM32(ARG(3)) = s < 16 && ARG(2) < 14 ? g_d3d.ss[s][ARG(2)] : 0; DEV_OK(4); }
-static void dv_SetSamplerState(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; uint32_t s = stage(ARG(1)); if (s < 16 && ARG(2) < 14) g_d3d.ss[s][ARG(2)] = ARG(3); g_d3d_frame.sets++; DEV_OK(4); }
+static void dv_SetSamplerState(void) {
+    uint32_t sampler = stage(ARG(1)), state = ARG(2), value = ARG(3);
+    if (sampler < 16 && state < 14 && g_d3d.ss[sampler][state] != value) {
+        g_d3d.ss[sampler][state] = value;
+        g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+    }
+    g_d3d_frame.sets++;
+    DEV_OK(4);
+}
 static void dv_ValidateDevice(void) { if (ARG(1)) MEM32(ARG(1)) = 1; DEV_OK(2); }
 static void dv_SetPaletteEntries(void) { DEV_OK(3); }
 static void dv_GetPaletteEntries(void) { memset(G2H(ARG(2)), 0xFF, 1024); DEV_OK(3); }

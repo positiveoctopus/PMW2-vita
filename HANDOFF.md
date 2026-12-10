@@ -689,3 +689,29 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   continues to restore snapshot recording and bypasses bounds reuse.
 - Private package `PMW2-bounds-cache.vpk`, SHA-256 `4429c0490a1c9176246a275cbe50e62d01b46a55e3d8d86af5bc1261b0486195`.
 - Rollback package `PMW2-direct-indices.vpk`.
+
+## Remove frameskip and reclaim texture surfaces
+
+- Owner's bounds-cache journal reached Forest 2. In frames 2000–4821
+  the median was 16.4 game FPS, 61.1 ms game time, 0.0 ms renderer wait,
+  and 3.9 ms visibility. The transition to Maze 1B eventually exhausted
+  the 8,192 Direct3D resource slots while creating a vertex buffer.
+  The old crash report has no breakdown by resource type.
+- Removed automatic frameskip and its setting. The port now records and
+  presents every game frame. All other draw rejection uses the existing
+  rendering rules.
+- Texture-level surface objects previously remained in occupied slots
+  when their parent texture was freed. An externally held level surface
+  now keeps its parent alive until the last surface reference is dropped.
+  Destroying the parent reclaims its cached surfaces. Invalidate released
+  object handles so a repeated release cannot free a reused slot. A future
+  exhaustion report includes counts by resource kind.
+- Redundant texture bindings and render, texture-stage and sampler
+  states no longer mark the draw snapshot dirty. Changes still invalidate
+  it normally. The visibility bounds cache remains.
+- A focused test ran 25,000 texture and cubemap lifetimes with 50,000
+  reclaimed surface slots under UBSan. Linux reached Forest 1 with
+  zero reported GL errors. The exact Forest 2 to Maze 1B route and
+  frame timing on Vita still need verification.
+- Private package `PMW2-no-frameskip-resources.vpk`, SHA-256 `98501f887177f0ff0afe9d363e44e9531067d2d78ded52043e0cb4267c598cf6`.
+- Rollback package `PMW2-bounds-cache.vpk`.
