@@ -411,3 +411,27 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   the slow section near the butt-bounce tutorial sign. The journal has no
   position marker to align a specific frame with the photo. Use this spot
   for a hardware profiler run. Main load gap was 32.734 s.
+
+## Experimental draw distance and renderer matrix reuse
+
+- Put a positive range such as `150` in `ux0:data/pmw2/draw_distance.txt` and
+  restart. Remove the file or enter 0 to disable and restart. Units are
+  view-space depth. The option only considers non-blended, depth-writing 3D
+  triangles with supported projection, FLOAT3 positions and a validated
+  unlocked vertex-buffer range. It rejects a whole draw only when all
+  positions are past the cutoff. HUD, blended draws, simulation and
+  collisions are unaffected. Distant opaque interactive objects can pop in.
+- Motivated by UG1VITA's early visibility work. This implementation operates
+  at the host draw boundary before texture records, state records and buffer
+  copies. It does not replace scene selection or vertex preparation in the
+  translated game. This boundary cannot identify game object types.
+- Separately, the renderer reuses exact world-view and clip matrices for
+  identical consecutive recorded states in the same immutable arena. The
+  cache resets before the arena executes again. No visibility math changes.
+- Linux Forest 1 reached gameplay with zero GL errors at 150. Two 120-frame
+  intervals skipped 26,161 and 24,864 submissions (about 218 and 207 per
+  frame). Isolated boundary checks passed under ASan/UBSan. The change in
+  the Vita game's CPU time and visible pop-in still needs the tutorial test.
+- Private package `PMW2-draw-distance.vpk`, SHA-256 `ce5f7c699c54cbc3fb727319ae02d2009605bcca1a28b112faceda3933cfd5fb`. Verified ARM archive,
+  title ID, flat image, and local download. The previous rollback is
+  `PMW2-game-thread-opt.vpk`.

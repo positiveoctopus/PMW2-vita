@@ -1062,6 +1062,11 @@ static void scan_bounds(DrawBounds *bounds, const uint8_t *positions,
     bounds->max[2] = max_z;
 }
 
+/* A recorded state is immutable until its command list completes. */
+static const RState *s_matrix_state;
+static float s_world_view[16], s_clip_matrix[16];
+static int s_clip_matrix_ready;
+
 static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     s_tmark = host_os_perf_counter();
     Layout L = c->L;
@@ -1089,15 +1094,22 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
      * the view, nothing of the draw can show. In PMW2's levels over half of the draws are off screen (journal 9),
      * and skipping them saves their conversion, CPU lighting and submission. */
     int lit = !L.rhw && R->rs[137] && L.a[A_NORMAL].present;
-    float WV[16];
-    if (lit || (!L.rhw && count >= 4)) mat_mul(R->world, R->view, WV);
+    if ((lit || (!L.rhw && count >= 4)) && s_matrix_state != R) {
+        mat_mul(R->world, R->view, s_world_view);
+        s_matrix_state = R;
+        s_clip_matrix_ready = 0;
+    }
+    const float *WV = s_world_view;
     if (!L.rhw && count >= 4) {
         DrawBounds bounds;
         int padded = positions_ready || (bounds_stride >= 16 && a->offset <= bounds_stride - 16);
         scan_bounds(&bounds, positions, bounds_stride, count, padded);
         const float *mn = bounds.min, *mx = bounds.max;
-        float M[16];
-        mat_mul(WV, R->proj, M);
+        if (!s_clip_matrix_ready) {
+            mat_mul(WV, R->proj, s_clip_matrix);
+            s_clip_matrix_ready = 1;
+        }
+        const float *M = s_clip_matrix;
         uint32_t all_out = 63;
         for (int c = 0; c < 8 && all_out; c++) {
             float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2], v[4];
@@ -1489,6 +1501,51 @@ static void rec_texture(uint32_t idx1) {
     s_tex_obj[i] = r->obj;
     if (getenv("PMW2_TEXDBG")) { static uint32_t n; if (++n % 200 == 0) host_log("  texdbg: %u texture sends, last idx %d obj %x ver %u size %ux%u", n, i, r->obj, r->version, r->w, r->h); }
 }
+/* Opt-in shorter range for non-blended, depth-writing 3D triangles. This is a
+ * draw-level test: the game has already prepared the vertices, but no
+ * texture, state or vertex snapshot has been recorded yet. */
+static float s_draw_distance;
+static uint32_t s_distance_skips;
+
+static int beyond_draw_distance(const CmdDraw *draw, uint32_t first, const uint32_t sbase[16]) {
+    const Attr *position = &draw->L.a[A_POS];
+    if (draw->L.rhw || position->type != 2 || !g_d3d.rs[7] || !g_d3d.rs[14] ||
+        g_d3d.rs[27] ||
+        (draw->mode != GL_TRIANGLES && draw->mode != GL_TRIANGLE_STRIP && draw->mode != GL_TRIANGLE_FAN))
+        return 0;
+
+    const float *projection = g_d3d.xf[3];
+    /* Standard left-handed D3D perspective: clip W is view-space Z. */
+    if (projection[3] != 0.f || projection[7] != 0.f || projection[11] != 1.f ||
+        projection[15] != 0.f || projection[2] != 0.f || projection[6] != 0.f ||
+        !(projection[10] > 1.f) || !(projection[14] < 0.f))
+        return 0;
+    const float limit = s_draw_distance;
+
+    unsigned stream = (unsigned)position->stream;
+    uint32_t stride = draw->sstride[stream], vb = g_d3d.stream[stream].vb;
+    if (!vb || stride < 12 || position->offset > stride - 12) return 0;
+    const D3DRes *resource = &g_d3d_res[vb - 1];
+    if (resource->kind != RES_VB || resource->locked || sbase[stream] < resource->data) return 0;
+    uint64_t start = (uint64_t)(sbase[stream] - resource->data) + (uint64_t)first * stride;
+    if (start > resource->size || (uint64_t)draw->count * stride > resource->size - start) return 0;
+
+    const float *world = g_d3d.xf[256], *view = g_d3d.xf[2];
+    float depth[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        const float *row = world + i * 4;
+        depth[i] = row[0]*view[2] + row[1]*view[6] + row[2]*view[10] + row[3]*view[14];
+    }
+    const uint8_t *vertex = G2H(resource->data + (uint32_t)start + position->offset);
+    for (uint32_t i = 0; i < draw->count; ++i, vertex += stride) {
+        float p[3];
+        memcpy(p, vertex, sizeof p);
+        float z = p[0]*depth[0] + p[1]*depth[1] + p[2]*depth[2] + depth[3];
+        if (!(z > limit) || !isfinite(z)) return 0;
+    }
+    return 1;
+}
+
 void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
@@ -1536,6 +1593,10 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     else { first = start; c.count = c.nv; }
     if (!c.count || c.count > 65536) return;
     c.indexed = (uint32_t)indexed;
+    if (s_draw_distance && !up_vdata && beyond_draw_distance(&c, first, sbase)) {
+        ++s_distance_skips;
+        return;
+    }
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
     const int position_stream = c.L.a[A_POS].stream;
     uint32_t vb = g_d3d.stream[position_stream].vb;
@@ -1588,6 +1649,7 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
 }
 
 static void exec_arena(Arena *a) {
+    s_matrix_state = NULL;
     for (uint32_t o = 0; o < a->len;) {
         const CmdHdr *h = (const CmdHdr *)(a->buf + o);
         switch (h->type) {
@@ -1697,8 +1759,22 @@ void d3d_gl_present(uint32_t frame) {
             host_gfx_thread_detach();
             if (!host_os_thread_create(render_thread, NULL, 256u * 1024u)) { s_threaded = 0; host_gfx_thread_attach(); }
         }
+        host_os_data_path("draw_distance.txt", path, sizeof path);
+        FILE *distance = fopen(path, "r");
+        if (distance) {
+            float range;
+            if (fscanf(distance, "%f", &range) == 1 && isfinite(range) && range > 0.f) {
+                s_draw_distance = range;
+                host_log("  experimental draw distance: %.1f view units for non-blended 3D draws", range);
+            }
+            fclose(distance);
+        }
         g_gl_thread_on = s_threaded;
         host_log("  renderer: %s", s_threaded ? "own thread (second core), one frame behind the game" : "on the game thread");
+    }
+    if (s_draw_distance && frame % 120u == 0) {
+        host_log("  draw distance: %u submissions skipped in the last interval", s_distance_skips);
+        s_distance_skips = 0;
     }
     CmdPresent c = {{CMD_PRESENT, 0}, frame, pmw2_jump_sample(frame)};
     uint32_t o = arena_reserve(CMD_PRESENT, sizeof c - sizeof(CmdHdr));
