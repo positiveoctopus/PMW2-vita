@@ -465,3 +465,21 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   The new journal still has a 10.4 FPS interval. No exact match to the
   previous stationary 11 FPS spot was established. The main loading gap
   was 32.421 s compared with 32.734 s on the game-thread build.
+
+## Automatic frameskip build
+
+- Enabled by default. After six timing samples, an exponential moving average
+  of game Present intervals triggers frameskip around 15 FPS with hysteresis
+  (67 ms to start, 59 ms to stop). A gap over 250 ms resets the estimate.
+  Skip at most one frame in a row, only when its first backbuffer operation
+  is a full color/depth clear. Skip the recorded clears, drawing and swap;
+  input, gameplay and ordered resource teardown continue. A skipped frame
+  still observes a minimum 33 ms interval. Journal reports skipped visuals
+  separately from the game's Present rate.
+- An empty `ux0:data/pmw2/no_frameskip` file (or `PMW2_NO_FRAMESKIP` on
+  Linux) disables it after restart. Unit checks cover activation, alternate
+  frames, recovery, load reset and opt-out. Linux reached Forest 1 with
+  forced slow frames, confirmed alternate visual frames skipped and no GL errors.
+  Hardware impact and frame pacing are unmeasured. Owner is pausing the project.
+- Private package `PMW2-auto-frameskip.vpk`, SHA-256 `76c90e7fa9bb356be13eb0e32268a0ebc07b52c0d01236f5e13eccca9ba5246f`. Verified archive,
+  title ID, flat image, and local download. Rollback `PMW2-submit-opt.vpk`.

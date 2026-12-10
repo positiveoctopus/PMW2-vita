@@ -1457,8 +1457,42 @@ static uint32_t rec_state(void) {
     return a->state;
 }
 
+/* Use game Present intervals, excluding long stalls such as level loads.
+ * Hysteresis prevents toggling near 15 FPS. Never skip two in a row. */
+typedef struct {
+    uint32_t last, average, samples;
+    int enabled, active;
+} FrameSkip;
+static FrameSkip s_frame_skip;
+static int s_frame_started, s_skip_frame, s_skip_next;
+static uint32_t s_skipped_frames;
+
+static int frameskip_next(FrameSkip *skip, uint32_t now, int skipped) {
+    uint32_t elapsed = now - skip->last;
+    if (!skip->last || elapsed > 250u) {
+        skip->average = skip->samples = 0;
+        skip->active = 0;
+    } else {
+        /* Use fixed point so rounding cannot hold the filter at the threshold. */
+        skip->average = skip->samples ? (7u * skip->average + 256u * elapsed) / 8u : 256u * elapsed;
+        if (skip->samples < 6u) ++skip->samples;
+        if (skip->samples >= 6u) {
+            if (skip->average >= 67u * 256u) skip->active = 1;
+            else if (skip->average <= 59u * 256u) skip->active = 0;
+        }
+    }
+    skip->last = now;
+    return skip->enabled && skip->active && !skipped;
+}
+
 void d3d_gl_clear(uint32_t count, uint32_t rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) {
     if (!s_ready || s_skip_rt) return;
+    if (!s_frame_started) {
+        s_frame_started = 1;
+        s_skip_frame = s_skip_next && (!count || !rects) && (flags & 3u) == 3u &&
+                       host_os_ticks_ms() - s_frame_skip.last <= 250u;
+    }
+    if (s_skip_frame) return;
     if (!ensure((uint32_t)(sizeof(CmdClear) + sizeof(RState) + 64u + (rects ? 16u * count : 0u)))) return;
     CmdClear c = {{CMD_CLEAR, 0}, rec_state(), rects ? count : 0, 0, flags, color, stencil, z};
     if (c.count) c.rects = rec_data(G2H(rects), 16u * c.count);
@@ -1552,6 +1586,8 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
     if (s_skip_rt) { g_gl_dbg[1]++; return; }
+    s_frame_started = 1;
+    if (s_skip_frame) return;
     CmdDraw c = {0};
     uint32_t used = 1;
     if (g_d3d.decl) {
@@ -1771,12 +1807,41 @@ void d3d_gl_present(uint32_t frame) {
             }
             fclose(distance);
         }
+        host_os_data_path("no_frameskip", path, sizeof path);
+        s_frame_skip.enabled = !getenv("PMW2_NO_FRAMESKIP") && host_os_stat(path, &dir, &sz) != 0;
+        host_log("  automatic frameskip: %s", s_frame_skip.enabled ? "enabled below 15 FPS" : "disabled");
         g_gl_thread_on = s_threaded;
         host_log("  renderer: %s", s_threaded ? "own thread (second core), one frame behind the game" : "on the game thread");
     }
     if (s_draw_distance && frame % 120u == 0) {
         host_log("  draw distance: %u submissions skipped in the last interval", s_distance_skips);
         s_distance_skips = 0;
+    }
+    int skipped = s_skip_frame;
+    s_frame_started = s_skip_frame = 0;
+    if (s_frame_skip.enabled) {
+        uint32_t now = host_os_ticks_ms();
+        if (skipped) {
+            uint32_t elapsed = now - s_frame_skip.last;
+            if (elapsed < 33u) {
+                host_os_sleep_ms(33u - elapsed);
+                now = host_os_ticks_ms();
+            }
+        }
+        int active = s_frame_skip.active;
+        s_skip_next = frameskip_next(&s_frame_skip, now, skipped);
+        if (active != s_frame_skip.active)
+            host_log("  automatic frameskip: %s", s_frame_skip.active ? "active" : "inactive");
+        if (skipped) ++s_skipped_frames;
+        if (frame % 120u == 0 && s_skipped_frames) {
+            host_log("  automatic frameskip: %u visual frames skipped in the last interval", s_skipped_frames);
+            s_skipped_frames = 0;
+        }
+    }
+    if (skipped) {
+        /* Texture releases must still execute in order. */
+        if (s_arena[s_rec].len) handoff();
+        return;
     }
     CmdPresent c = {{CMD_PRESENT, 0}, frame, pmw2_jump_sample(frame)};
     uint32_t o = arena_reserve(CMD_PRESENT, sizeof c - sizeof(CmdHdr));
