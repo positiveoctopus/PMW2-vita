@@ -1409,12 +1409,29 @@ static uint32_t rec_data(const void *p, uint32_t n) {       /* payload offset */
     return o;
 }
 
+/* Sample complete, rendered frames on the game thread. The odd stride
+ * avoids sampling just one side of the alternating frameskip schedule. */
+static int s_submit_sample;
+static struct {
+    uint64_t draw, geometry, state, bytes;
+    unsigned frames, draws;
+} s_submit_stats;
+
+static uint32_t rec_geometry(uint32_t address, uint32_t bytes) {
+    if (!s_submit_sample) return rec_data(G2H(address), bytes);
+    uint64_t start = host_os_perf_counter();
+    uint32_t payload = rec_data(G2H(address), bytes);
+    s_submit_stats.geometry += host_os_perf_counter() - start;
+    s_submit_stats.bytes += bytes;
+    return payload;
+}
+
 /* A buffer may be rewritten between draws. Reuse an immutable copy only while
  * the same unlocked resource version and exact range are in this command list. */
 static uint32_t rec_buffer(const D3DRes *buffer, uint32_t address, uint32_t bytes) {
     if (!buffer || buffer->locked || address < buffer->data ||
         address - buffer->data > buffer->size || bytes > buffer->size - (address - buffer->data))
-        return rec_data(G2H(address), bytes);
+        return rec_geometry(address, bytes);
 
     unsigned slot = ((buffer->obj >> 3) ^ (address >> 4) ^ (bytes >> 4)) & (BUFFER_COPIES - 1);
     BufferCopy *copy = &s_arena[s_rec].copies[slot];
@@ -1423,7 +1440,7 @@ static uint32_t rec_buffer(const D3DRes *buffer, uint32_t address, uint32_t byte
         g_gl_snapshot_saved += bytes;
         return copy->payload;
     }
-    uint32_t payload = rec_data(G2H(address), bytes);
+    uint32_t payload = rec_geometry(address, bytes);
     *copy = (BufferCopy){buffer->obj, buffer->version, address, bytes, payload};
     return payload;
 }
@@ -1582,7 +1599,7 @@ static int beyond_draw_distance(const CmdDraw *draw, uint32_t first, const uint3
     return 1;
 }
 
-void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
+static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
     if (s_skip_rt) { g_gl_dbg[1]++; return; }
@@ -1659,7 +1676,13 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
         }
         if (!ensure(need)) { g_gl_dbg[3]++; return; }
     }
-    c.state = rec_state();
+    if (s_submit_sample) {
+        uint64_t before_state = host_os_perf_counter();
+        c.state = rec_state();
+        s_submit_stats.state += host_os_perf_counter() - before_state;
+    } else {
+        c.state = rec_state();
+    }
     for (uint32_t streams = used; streams; streams &= streams - 1) {
         unsigned s = (unsigned)__builtin_ctz(streams);
         uint32_t n = c.sstride[s] ? c.count * c.sstride[s] : 64u;
@@ -1684,6 +1707,17 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     c.h.type = CMD_DRAW; c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);
 
+}
+
+void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
+                 uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
+    uint64_t begin = s_submit_sample && !s_skip_frame ? host_os_perf_counter() : 0;
+    rec_draw(type, base_vertex, min_index, num_vertices, start, prims, indexed,
+             up_vdata, up_stride, up_idata, up_ifmt);
+    if (begin) {
+        s_submit_stats.draw += host_os_perf_counter() - begin;
+        ++s_submit_stats.draws;
+    }
 }
 
 static void exec_arena(Arena *a) {
@@ -1817,6 +1851,19 @@ void d3d_gl_present(uint32_t frame) {
         host_log("  draw distance: %u submissions skipped in the last interval", s_distance_skips);
         s_distance_skips = 0;
     }
+    if (s_submit_sample && !s_skip_frame && s_submit_stats.draws)
+        ++s_submit_stats.frames;
+    if (frame % 120u == 0 && s_submit_stats.frames) {
+        double ms = 1000.0 / (double)host_os_perf_frequency() / s_submit_stats.frames;
+        uint64_t measured = s_submit_stats.geometry + s_submit_stats.state;
+        uint64_t other = s_submit_stats.draw > measured ? s_submit_stats.draw - measured : 0;
+        host_log("  Draw submission sampled: %u frames, %u calls; geometry copies %.2f ms (%.1f KiB), state %.2f ms, other %.2f ms per sampled frame",
+                 s_submit_stats.frames, s_submit_stats.draws, s_submit_stats.geometry * ms,
+                 (double)s_submit_stats.bytes / (1024.0 * s_submit_stats.frames),
+                 s_submit_stats.state * ms, other * ms);
+        memset(&s_submit_stats, 0, sizeof s_submit_stats);
+    }
+    s_submit_sample = (frame % 17u == 0);
     int skipped = s_skip_frame;
     s_frame_started = s_skip_frame = 0;
     if (s_frame_skip.enabled) {

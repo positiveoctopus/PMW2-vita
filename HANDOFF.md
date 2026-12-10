@@ -511,3 +511,20 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   title ID, flat image, and local download. Automatic frameskip remains
   enabled. Retain `PMW2-auto-frameskip.vpk` and `PMW2-submit-opt.vpk` as
   rollbacks. No physical Vita test was available for this package.
+
+## Draw submission timing
+
+- Normal build with automatic frameskip enabled by default, using its
+  existing opt-out and threshold. Sample one frame every 17 game Presents
+  and omit skipped frames. Aggregate every 120 Presents. The journal line
+  `Draw submission sampled` reports milliseconds and copied KiB per sampled
+  frame. Geometry counts actual vertex/index snapshot operations (reserve
+  and copy), so reused snapshots do not add bytes. State measures snapshot
+  lookup, comparison and copy. Other includes validation, texture
+  staging, command writes and any arena handoff wait in the sampled draw.
+  Both indexed and non-indexed draw entry points use this recording path.
+- Linux reached Forest 1 with the timing lines and no GL errors. Use a Vita
+  sample to choose the next optimization. No change to snapshot ownership,
+  game behavior or presentation scheduling is part of this package.
+- Private package `PMW2-drawprimitive-timing.vpk`, SHA-256 `548984c50d53545f41a710d37891a52a411e70bfd7decca86257d660cc6deb14`. Verified ARM archive,
+  title ID, flat image, and local download. Rollback `PMW2-auto-frameskip-opt.vpk`.
