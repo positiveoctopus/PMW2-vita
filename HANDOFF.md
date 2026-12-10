@@ -609,3 +609,18 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   errors. The two routine audio messages were absent from the log.
 - Rollback package `PMW2-direct-vertices.vpk`.
 - Private package `PMW2-direct-indices.vpk`, SHA-256 `af6e9c3a217ff1903a3ae6c94822b4fff044b49f0d4e862bf40f0807c3e583d9`.
+
+## Scene culling across levels
+
+- Use the shared scene drawing path, with Forest 1A as the initial
+  timing and visual comparison. The distance option and the renderer's
+  per-draw bounds test apply at later stages.
+- In the current flattened guest image, `0x00560B40` dispatches both
+  profiled geometry paths `0x0055F690` and `0x00560540`. Its caller
+  `0x004864A0` is reached from several paths, including `0x00521F80`
+  and `0x00523850`. These are static cross-references, and the caller's
+  phase and side effects need validation before any early return.
+- A conservative scene-level reject requires verifying the bounds
+  source, its coordinate space, and that skipping the draw preserves
+  required state updates. Keep normal submission wherever those
+  conditions cannot be established. No runtime patch is enabled.
