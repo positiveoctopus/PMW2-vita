@@ -352,3 +352,26 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   fell from 33.699 to 32.743 s. Loading framebuffer allocation still failed.
   Prioritize hardware profiling of the game thread and reducing visibility
   work with a verified conservative culling path.
+
+## Vita NEON visibility scan
+
+- The Forest 1A journal put visibility at 37.5 ms median, but the game thread
+  was independently at 72.5 ms. Following the bounding-volume work in UG1VITA,
+  this build targets the position scan. It keeps the previous eight-corner
+  rejection rules. The ARMv7 loop uses four-lane loads only for aligned draws
+  with room for all 16 bytes, computes the XYZ bounds in parallel, and falls
+  back to scalar comparisons on subnormal inputs. NaNs and signed zeros retain
+  comparison-and-select semantics. Tight streams use the unrolled scalar scan.
+- 960 emulated Cortex-A9 cases matched the previous scalar algorithm bit for
+  bit, including unaligned addresses and special floats. On the sampled
+  compatible ordinary inputs the paired median instruction reduction was
+  74.1% for the position scan. The Forest 1 Linux smoke test had zero OpenGL
+  errors. A scratch counter found 99.3% of vertices in frames 1021–1140
+  met the NEON layout requirements. A trial same-list bounds cache saved
+  less than 1% in the Forest 1 sample and was removed.
+- The result covers the isolated scan. Measure complete visibility, renderer
+  and game-thread timing on Vita. The diagnostic VPK remains available for
+  attributing the guest CPU cost before touching more game code.
+- Private package `PMW2-visibility-neon.vpk`, SHA-256 `7ef603bc41d5e009cf04537ab97e6eb2ee78431d0d232e72e22cb6628686c2f2`. Verified ARM build,
+  archive, title ID, flat image, and authenticated preview service locally.
+  Roll back with `PMW2-renderer-loading-opt.vpk`.

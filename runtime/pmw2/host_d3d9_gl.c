@@ -997,6 +997,71 @@ static uint8_t *resident_vertex_data(uint64_t serial, uint32_t offset, uint32_t 
     return data;
 }
 #endif
+typedef struct { float min[3], max[3]; } DrawBounds;
+
+static void scan_bounds(DrawBounds *bounds, const uint8_t *positions,
+                        uint32_t stride, uint32_t count, int padded) {
+#if defined(__ARM_NEON)
+    /* Restrict the 16-byte reads to streams that include that fourth word.
+     * Track subnormals separately because ARMv7 NEON flushes them to zero. */
+    if (padded && count >= 8 && !(((uintptr_t)positions | stride) & 3u)) {
+        const uint8_t *vertex = positions;
+        uint32_t remaining = count;
+        float limits[8];
+        uint32_t tiny[4];
+        __asm__ volatile(
+            "vld1.32 {d2-d3}, [%[vertex]]\n\t"
+            "vmov q2, q1\n\t"
+            "vmov.i32 q3, #0\n\t"
+            "vmov.i32 q4, #0x80000000\n\t"
+            "vmov.i32 q5, #0x00800000\n\t"
+            "1: vld1.32 {d0-d1}, [%[vertex]], %[stride]\n\t"
+            "vbic q6, q0, q4\n\t"
+            "vcgt.u32 q7, q5, q6\n\t"
+            "vand q6, q6, q7\n\t"
+            "vorr q3, q3, q6\n\t"
+            "vcgt.f32 q6, q1, q0\n\t"
+            "vbit q1, q0, q6\n\t"
+            "vcgt.f32 q7, q0, q2\n\t"
+            "vbit q2, q0, q7\n\t"
+            "subs %[remaining], %[remaining], #1\n\t"
+            "bne 1b\n\t"
+            "vst1.32 {d2-d5}, [%[limits]]\n\t"
+            "vst1.32 {d6-d7}, [%[tiny]]"
+            : [vertex] "+&r"(vertex), [remaining] "+&r"(remaining)
+            : [stride] "r"(stride), [limits] "r"(limits), [tiny] "r"(tiny)
+            : "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "cc", "memory");
+        if (!(tiny[0] | tiny[1] | tiny[2])) {
+            memcpy(bounds->min, limits, sizeof bounds->min);
+            memcpy(bounds->max, limits + 4, sizeof bounds->max);
+            return;
+        }
+    }
+#else
+    (void)padded;
+#endif
+    float first[3];
+    memcpy(first, positions, sizeof first);
+    float min_x = first[0], min_y = first[1], min_z = first[2];
+    float max_x = min_x, max_y = min_y, max_z = min_z;
+    for (uint32_t i = 1; i < count; ++i) {
+        float point[3];
+        memcpy(point, positions + i * stride, sizeof point);
+        if (point[0] < min_x) min_x = point[0];
+        if (point[1] < min_y) min_y = point[1];
+        if (point[2] < min_z) min_z = point[2];
+        if (point[0] > max_x) max_x = point[0];
+        if (point[1] > max_y) max_y = point[1];
+        if (point[2] > max_z) max_z = point[2];
+    }
+    bounds->min[0] = min_x;
+    bounds->min[1] = min_y;
+    bounds->min[2] = min_z;
+    bounds->max[0] = max_x;
+    bounds->max[1] = max_y;
+    bounds->max[2] = max_z;
+}
+
 static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     s_tmark = host_os_perf_counter();
     Layout L = c->L;
@@ -1027,15 +1092,10 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     float WV[16];
     if (lit || (!L.rhw && count >= 4)) mat_mul(R->world, R->view, WV);
     if (!L.rhw && count >= 4) {
-        float mn[3], mx[3];
-        memcpy(mn, positions, sizeof mn);
-        memcpy(mx, mn, sizeof mx);
-        const uint8_t *vertex = positions + bounds_stride;
-        for (uint32_t i = 1; i < count; i++, vertex += bounds_stride) {
-            float q[3];
-            memcpy(q, vertex, sizeof q);
-            for (int k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
-        }
+        DrawBounds bounds;
+        int padded = positions_ready || (bounds_stride >= 16 && a->offset <= bounds_stride - 16);
+        scan_bounds(&bounds, positions, bounds_stride, count, padded);
+        const float *mn = bounds.min, *mx = bounds.max;
         float M[16];
         mat_mul(WV, R->proj, M);
         uint32_t all_out = 63;
