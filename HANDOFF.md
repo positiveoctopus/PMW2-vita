@@ -375,3 +375,10 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
 - Private package `PMW2-visibility-neon.vpk`, SHA-256 `7ef603bc41d5e009cf04537ab97e6eb2ee78431d0d232e72e22cb6628686c2f2`. Verified ARM build,
   archive, title ID, flat image, and authenticated preview service locally.
   Roll back with `PMW2-renderer-loading-opt.vpk`.
+- Owner Vita journal for the NEON VPK (runtime stamp 00:59:38). Match the
+  1,324-frame windows after the main Forest 1A gap, new 1214–2537 and old
+  1339–2662. Median FPS rose from 13.7 to 15.1, visibility fell from 37.5 to
+  20.8 ms and total renderer time fell from 55.6 to 38.8 ms. Median draws
+  were 544 versus 543. Game time was 66.2 ms versus 72.5 ms, with 0.0 ms
+  median renderer wait in both; gameplay paths may differ. The main loading
+  gap stayed at 32.7 s. Prioritize a Vita profile of the game thread now.
