@@ -528,3 +528,11 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   game behavior or presentation scheduling is part of this package.
 - Private package `PMW2-drawprimitive-timing.vpk`, SHA-256 `548984c50d53545f41a710d37891a52a411e70bfd7decca86257d660cc6deb14`. Verified ARM archive,
   title ID, flat image, and local download. Rollback `PMW2-auto-frameskip-opt.vpk`.
+
+## Project-local Vita porting skill
+
+- Installed `vita-port` from `yannis100/vita-port-skill` for Codex under
+  `.agents/skills/vita-port/`. Restore the pinned revision on a fresh checkout
+  with `npx --yes skills install --agent codex --frozen-lockfile`.
+  Consult its measurement and static recompilation references for Vita changes.
+  The owner's manual VitaShell workflow and existing project references apply.
