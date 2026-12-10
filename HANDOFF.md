@@ -791,3 +791,19 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
 - Frameskip stays removed. `late_visibility` is still the fallback.
 - Private package `PMW2-selective-visibility.vpk`, SHA-256 `8bb2e5574fa0d465a4c41c63acd78d7a566f1f5f7eabcddda6b69d6871422a3e`.
 - Rollback package `PMW2-early-visibility.vpk`.
+
+## SH2: Remember Edition reference
+
+- [SH2: Remember Edition README at 214b172](https://github.com/Loquendero-Dev/SH2-Remember-Edition/blob/214b172/README.md#graphics-modes)
+  describes a Unity Vita port with both graphics modes at 960×544. The
+  author reports 60 FPS in Performance mode with simple fog and shadows
+  disabled, and 30 FPS in Quality mode with shadows, complex fog and
+  depth of field. The checked-out repository contains documentation
+  and media; the renderer and converter implementation are unavailable.
+- The transferable idea is to measure the cost of optional rendering
+  passes individually at fixed resolution. For PMW2, first attribute
+  bear and ghost draw groups to passes and compare game/render CPU
+  time with the same camera and clock. A pass can become a performance
+  option if its cost and visual role are confirmed. Keep the existing
+  geometry investigation going because the bear journal also shows
+  a substantial game-thread cost. No runtime or VPK change.
