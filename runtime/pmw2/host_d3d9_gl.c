@@ -916,7 +916,7 @@ uint32_t g_gpu_native_draws, g_gpu_resident_hits, g_gpu_resident_bytes;
 typedef struct { uint32_t type, size; } CmdHdr;
 enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX, CMD_FREE_VERTEX };
 typedef struct { CmdHdr h; uint32_t state, transforms, lights; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
-                 uint32_t soff[16], sstride[16], borrowed;
+                 uint32_t soff[16], sstride[16], borrowed, visibility_check;
                  uint64_t bounds_serial;
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
                  uint64_t vertex_serial;
@@ -1110,6 +1110,18 @@ static DrawBounds draw_bounds(const uint8_t *positions, uint32_t stride, uint32_
 static float s_world_view[16], s_clip_matrix[16];
 static int s_clip_matrix_ready;
 
+static uint32_t bounds_outside(const DrawBounds *bounds, const float *M) {
+    const float *mn = bounds->min, *mx = bounds->max;
+    uint32_t all_out = 63;
+    for (int c = 0; c < 8 && all_out; c++) {
+        float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2], v[4];
+        for (int k = 0; k < 4; k++) v[k] = x * M[k] + y * M[4 + k] + z * M[8 + k] + M[12 + k];
+        uint32_t o = (v[0] < -v[3]) | (v[0] > v[3]) << 1 | (v[1] < -v[3]) << 2 | (v[1] > v[3]) << 3 | (v[2] < 0) << 4 | (v[2] > v[3]) << 5;
+        all_out &= o;
+    }
+    return all_out;
+}
+
 static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     s_tmark = host_os_perf_counter();
     Layout L = c->L;
@@ -1145,23 +1157,18 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         s_clip_matrix_ready = 0;
     }
     const float *WV = s_world_view;
-    if (!L.rhw && count >= 4) {
+    if (!L.rhw && count >= 4 && c->visibility_check != 1) {
         int padded = positions_ready || (bounds_stride >= 16 && a->offset <= bounds_stride - 16);
         DrawBounds bounds = draw_bounds(positions, bounds_stride, count, padded,
                                         positions_ready ? 0 : c->bounds_serial);
-        const float *mn = bounds.min, *mx = bounds.max;
         if (!s_clip_matrix_ready) {
             mat_mul(WV, T->proj, s_clip_matrix);
             s_clip_matrix_ready = 1;
         }
         const float *M = s_clip_matrix;
-        uint32_t all_out = 63;
-        for (int c = 0; c < 8 && all_out; c++) {
-            float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2], v[4];
-            for (int k = 0; k < 4; k++) v[k] = x * M[k] + y * M[4 + k] + z * M[8 + k] + M[12 + k];
-            uint32_t o = (v[0] < -v[3]) | (v[0] > v[3]) << 1 | (v[1] < -v[3]) << 2 | (v[1] > v[3]) << 3 | (v[2] < 0) << 4 | (v[2] > v[3]) << 5;
-            all_out &= o;
-        }
+        uint32_t all_out = bounds_outside(&bounds, M);
+        if (c->visibility_check >= 2 && !!all_out != (c->visibility_check == 2))
+            host_fatal("early visibility differs from render visibility");
         TMARK(D3D_GL_VISIBILITY);
         if (all_out) { g_gl_dbg[8]++; return; }
     }
@@ -1410,7 +1417,8 @@ typedef struct {
 static Arena s_arena[2];
 static int s_rec, s_exec;                 /* arena the game records into, arena the render thread executes */
 static int s_threaded = -1;
-static int s_borrow_vertices;
+static int s_borrow_vertices, s_early_visibility;
+static unsigned s_early_out, s_early_keep;
 /* Only the producer assigns epochs; the renderer publishes completion
  * after consuming every CPU pointer in the list. */
 static uint32_t s_record_epoch = 1;
@@ -1686,6 +1694,69 @@ static int beyond_draw_distance(const CmdDraw *draw, uint32_t first, const uint3
     return 1;
 }
 
+/* A second observation establishes that this exact generation/range is
+ * reused. One-shot dynamic buffers stay on the original renderer path. */
+static unsigned early_visibility(const CmdDraw *draw, uint32_t first, const uint32_t sbase[16]) {
+    const Attr *position = &draw->L.a[A_POS];
+    if (draw->L.rhw || draw->count < 4 || (position->type != 2 && position->type != 3))
+        return 0;
+    unsigned stream = position->stream;
+    uint32_t slot = g_d3d.stream[stream].vb;
+    if (!slot) return 0;
+    const D3DRes *buffer = &g_d3d_res[slot - 1];
+    uint32_t stride = draw->sstride[stream];
+    if (buffer->kind != RES_VB || buffer->locked || !buffer->vertex_serial ||
+        stride < 12 || position->offset > stride - 12) return 0;
+    uint64_t address = (uint64_t)sbase[stream] + (uint64_t)first * stride + position->offset;
+    uint64_t length = (uint64_t)(draw->count - 1) * stride + 12;
+    if (address < buffer->data || address - buffer->data > buffer->size ||
+        length > buffer->size - (address - buffer->data)) return 0;
+    static struct {
+        uint64_t serial;
+        uint32_t address, stride, count;
+        DrawBounds bounds;
+        int ready;
+    } cache[1024];
+    uint32_t hash = (uint32_t)buffer->vertex_serial * 2654435761u
+        ^ (uint32_t)(address >> 2) * 2246822519u ^ draw->count * 3266489917u ^ stride;
+    unsigned i = (hash ^ (hash >> 16)) & 1023u;
+    if (cache[i].serial != buffer->vertex_serial || cache[i].address != address ||
+        cache[i].stride != stride || cache[i].count != draw->count) {
+        cache[i].serial = buffer->vertex_serial;
+        cache[i].address = (uint32_t)address;
+        cache[i].stride = stride;
+        cache[i].count = draw->count;
+        cache[i].ready = 0;
+        return 0;
+    }
+    if (!cache[i].ready) {
+        int padded = stride >= 16 && position->offset <= stride - 16 &&
+                     length + 4 <= buffer->size - (address - buffer->data);
+        scan_bounds(&cache[i].bounds, G2H((uint32_t)address), stride, draw->count, padded);
+        cache[i].ready = 1;
+    }
+    const float *world = g_d3d.xf[256], *view = g_d3d.xf[2], *proj = g_d3d.xf[3];
+    static RTransforms previous;
+    static float clip[16];
+    static int clip_ready;
+    if (!clip_ready || memcmp(previous.world, world, 64) ||
+        memcmp(previous.view, view, 64) || memcmp(previous.proj, proj, 64)) {
+        float world_view[16];
+        mat_mul(world, view, world_view);
+        mat_mul(world_view, proj, clip);
+        memcpy(previous.world, world, 64);
+        memcpy(previous.view, view, 64);
+        memcpy(previous.proj, proj, 64);
+        clip_ready = 1;
+    }
+    if (bounds_outside(&cache[i].bounds, clip)) {
+        ++s_early_out;
+        return 2;
+    }
+    ++s_early_keep;
+    return 1;
+}
+
 static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
@@ -1733,6 +1804,12 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
     else { first = start; c.count = c.nv; }
     if (!c.count || c.count > 65536) return;
     c.indexed = (uint32_t)indexed;
+    if (s_early_visibility && !up_vdata &&
+        (c.mode == GL_TRIANGLES || c.mode == GL_TRIANGLE_STRIP || c.mode == GL_TRIANGLE_FAN)) {
+        unsigned visibility = early_visibility(&c, first, sbase);
+        if (s_early_visibility == 1 && visibility == 2) return;
+        c.visibility_check = s_early_visibility == 2 && visibility == 1 ? 3 : visibility;
+    }
     if (s_draw_distance && !up_vdata && beyond_draw_distance(&c, first, sbase)) {
         ++s_distance_skips;
         return;
@@ -1950,9 +2027,17 @@ void d3d_gl_present(uint32_t frame) {
         }
         host_os_data_path("copy_vertices", path, sizeof path);
         s_borrow_vertices = s_threaded && !getenv("PMW2_COPY_VERTICES") && host_os_stat(path, &dir, &sz) != 0;
+        host_os_data_path("late_visibility", path, sizeof path);
+        if (s_borrow_vertices && host_os_stat(path, &dir, &sz) != 0 && !getenv("PMW2_LATE_VISIBILITY"))
+            s_early_visibility = getenv("PMW2_VISIBILITY_SHADOW") ? 2 : 1;
+        host_log("  early visibility: %s", s_early_visibility == 2 ? "shadow" : s_early_visibility ? "enabled" : "disabled");
         host_log("  direct vertex/index buffers: %s", s_borrow_vertices ? "enabled" : "disabled");
         g_gl_thread_on = s_threaded;
         host_log("  renderer: %s", s_threaded ? "own thread (second core), one frame behind the game" : "on the game thread");
+    }
+    if (s_early_visibility && frame % 120u == 0 && (s_early_out || s_early_keep)) {
+        host_log("  early visibility: %u outside, %u kept", s_early_out, s_early_keep);
+        s_early_out = s_early_keep = 0;
     }
     if (s_draw_distance && frame % 120u == 0) {
         host_log("  draw distance: %u submissions skipped in the last interval", s_distance_skips);

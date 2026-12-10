@@ -737,3 +737,31 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   The game simulation remains sequential and frameskip remains removed.
 - Private package `PMW2-light-snapshots.vpk`, SHA-256 `7c3829ab66b8d29543691dc08a713641b2b613f9cf5a18adba953c2bc046127d`.
 - Rollback package `PMW2-no-frameskip-resources.vpk`.
+
+## Cull reused vertex ranges before draw recording
+
+- In the owner's late-session bear test, the median compared intervals
+  changed from 15.9 to 21.8 FPS, 499 to 251 draw calls per frame,
+  62.9 to 45.9 ms game CPU, and 25.3 to 16.1 ms renderer CPU.
+  The log has no exact bear-visibility marker.
+- Perform the existing clip-box decision in the game thread before
+  texture records, state records and buffer copies when a supported
+  unlocked vertex-buffer range repeats. A first observation only
+  identifies the range and its generation. Bounds are cached on
+  subsequent use. World, view and projection are checked against
+  the current draw. The render worker uses its existing path for
+  immediate data, unsupported layouts or a missing candidate.
+- This is at the Direct3D draw boundary. It skips host draw preparation
+  for off-screen ranges and leaves guest geometry preparation and
+  gameplay alone. The code applies across levels. Frameskip is removed.
+- In Linux Forest 1 one active interval rejected 12,668 draws before
+  recording and kept 12,484 eligible draws. In a separate Linux shadow
+  run every checked draw went through the renderer's original visibility
+  check and the decisions agreed through Forest 1. Both runs reported
+  zero GL errors. Vita timing and the bear-specific visual check remain
+  pending.
+- The empty `ux0:data/pmw2/late_visibility` marker disables early visibility
+  after restart. Linux equivalents are `PMW2_LATE_VISIBILITY=1` for fallback
+  or `PMW2_VISIBILITY_SHADOW=1` for the comparison run.
+- Private package `PMW2-early-visibility.vpk`, SHA-256 `5c30b5a2f8b802010baf0e4c07068ec4eda4b6c94a397e733217dd8a125f6a2f`.
+- Rollback package `PMW2-light-snapshots.vpk`.
