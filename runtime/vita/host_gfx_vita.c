@@ -42,17 +42,15 @@ void host_gfx_present(void) {
 enum { LOADING_WIDTH = 960, LOADING_HEIGHT = 544, LOADING_SCALE = 4 };
 
 static void paint_loading(uint32_t *pixels) {
-    static const uint8_t c[] = {14, 17, 16, 16, 16, 17, 14};
-    static const uint8_t a[] = {14, 17, 17, 31, 17, 17, 17};
-    static const uint8_t r[] = {30, 17, 17, 30, 20, 18, 17};
-    static const uint8_t i[] = {14, 4, 4, 4, 4, 4, 14};
-    static const uint8_t m[] = {17, 27, 21, 21, 17, 17, 17};
-    static const uint8_t e[] = {31, 16, 16, 30, 16, 16, 31};
-    static const uint8_t n[] = {17, 25, 21, 19, 17, 17, 17};
-    static const uint8_t t[] = {31, 4, 4, 4, 4, 4, 4};
+    static const uint8_t l[] = {16, 16, 16, 16, 16, 16, 31};
     static const uint8_t o[] = {14, 17, 17, 17, 17, 17, 14};
+    static const uint8_t a[] = {14, 17, 17, 31, 17, 17, 17};
+    static const uint8_t d[] = {30, 17, 17, 17, 17, 17, 30};
+    static const uint8_t i[] = {14, 4, 4, 4, 4, 4, 14};
+    static const uint8_t n[] = {17, 25, 21, 19, 17, 17, 17};
+    static const uint8_t g[] = {14, 17, 16, 23, 17, 17, 14};
     static const uint8_t dot[] = {0, 0, 0, 0, 0, 12, 12};
-    static const uint8_t *const text[] = {c, a, r, i, c, a, m, e, n, t, o, dot, dot, dot};
+    static const uint8_t *const text[] = {l, o, a, d, i, n, g, dot, dot, dot};
     const unsigned left = (LOADING_WIDTH - (sizeof text / sizeof text[0] * 6 - 1) * LOADING_SCALE) / 2;
     const unsigned top = (LOADING_HEIGHT - 7 * LOADING_SCALE) / 2;
     for (unsigned p = 0; p < LOADING_WIDTH * LOADING_HEIGHT; ++p) pixels[p] = 0xff161211u;

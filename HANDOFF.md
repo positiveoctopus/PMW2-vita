@@ -254,7 +254,7 @@ callbacks from them into game code must restore them (`GUEST_CALL` in host_pmw2_
   `PMW2_INPUT_TIMING=1` on Linux) logs Croce from the pad read through swap submission.
   This covers the host interval up to submission. It excludes time before the pad read,
   scanout and the game's own time to apply a command to the on-screen action.
-- After one second without a new frame, an idle Vita render thread can show `CARICAMENTO...`
+- After one second without a new frame, an idle Vita render thread can show `LOADING...`
   in a separate 2 MiB display buffer. The next normal vitaGL frame takes over. The same
   indicator can appear during another lengthy render gap. `ux0:data/pmw2/no_loading_screen`
   suppresses it. The x87 locals pass also optimizes the DXT decoder `0x00594805`, seen in the
