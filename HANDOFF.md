@@ -765,3 +765,29 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   or `PMW2_VISIBILITY_SHADOW=1` for the comparison run.
 - Private package `PMW2-early-visibility.vpk`, SHA-256 `5c30b5a2f8b802010baf0e4c07068ec4eda4b6c94a397e733217dd8a125f6a2f`.
 - Rollback package `PMW2-light-snapshots.vpk`.
+
+## Reduce the game's early visibility workload
+
+- In the owner's Forest 2 bear journal on the previous early visibility
+  VPK, the final three frames reports (2048, 2089 and 2130) had medians
+  of 20.2 FPS, 49.4 ms game CPU, 14.5 ms renderer drawing and 0.0 ms
+  renderer wait. One interval counted 19,295 early rejects. These are
+  different samples from the earlier 21.8 FPS bear result, with no
+  exact camera match. They establish that early rejects run on Vita
+  while the game stays on the critical path.
+- After an early check keeps a previously seen range, defer its next
+  seven appearances to the renderer's ordinary check. A repeated
+  range can reuse an outside decision only if the clip transform ID
+  still matches the exact world, view and projection matrices.
+  Ranges or backing-generation changes clear both decisions and deferral.
+  This reduces early tests on ranges usually in view. Geometry in the
+  deferral interval still goes through the renderer's frustum check.
+- The focused check covered deferral, transform changes, buffer locks
+  and generation invalidation. In a Linux gameplay interval Forest 1
+  recorded 14,141 early rejects. A separate shadow run compared all
+  producer decisions that reached the worker to its original culling
+  check without mismatches. Both modes reached gameplay with no
+  reported GL errors. Vita performance remains unmeasured.
+- Frameskip stays removed. `late_visibility` is still the fallback.
+- Private package `PMW2-selective-visibility.vpk`, SHA-256 `8bb2e5574fa0d465a4c41c63acd78d7a566f1f5f7eabcddda6b69d6871422a3e`.
+- Rollback package `PMW2-early-visibility.vpk`.

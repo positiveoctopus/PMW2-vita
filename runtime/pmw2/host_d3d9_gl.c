@@ -1715,6 +1715,9 @@ static unsigned early_visibility(const CmdDraw *draw, uint32_t first, const uint
         uint64_t serial;
         uint32_t address, stride, count;
         DrawBounds bounds;
+        uint32_t transform_id;
+        unsigned recheck;
+        unsigned decision;
         int ready;
     } cache[1024];
     uint32_t hash = (uint32_t)buffer->vertex_serial * 2654435761u
@@ -1727,6 +1730,14 @@ static unsigned early_visibility(const CmdDraw *draw, uint32_t first, const uint
         cache[i].stride = stride;
         cache[i].count = draw->count;
         cache[i].ready = 0;
+        cache[i].transform_id = 0;
+        cache[i].recheck = 0;
+        return 0;
+    }
+    /* Previously visible ranges get a short break from producer checks.
+     * The renderer still tests each of these draws using its own cache. */
+    if (cache[i].recheck) {
+        --cache[i].recheck;
         return 0;
     }
     if (!cache[i].ready) {
@@ -1738,8 +1749,8 @@ static unsigned early_visibility(const CmdDraw *draw, uint32_t first, const uint
     const float *world = g_d3d.xf[256], *view = g_d3d.xf[2], *proj = g_d3d.xf[3];
     static RTransforms previous;
     static float clip[16];
-    static int clip_ready;
-    if (!clip_ready || memcmp(previous.world, world, 64) ||
+    static uint32_t transform_id;
+    if (!transform_id || memcmp(previous.world, world, 64) ||
         memcmp(previous.view, view, 64) || memcmp(previous.proj, proj, 64)) {
         float world_view[16];
         mat_mul(world, view, world_view);
@@ -1747,12 +1758,21 @@ static unsigned early_visibility(const CmdDraw *draw, uint32_t first, const uint
         memcpy(previous.world, world, 64);
         memcpy(previous.view, view, 64);
         memcpy(previous.proj, proj, 64);
-        clip_ready = 1;
+        if (++transform_id == 0) {
+            /* Discard decisions before the counter reuses an identifier. */
+            for (unsigned j = 0; j < 1024; ++j) cache[j].transform_id = 0;
+            transform_id = 1;
+        }
     }
-    if (bounds_outside(&cache[i].bounds, clip)) {
+    if (cache[i].transform_id != transform_id) {
+        cache[i].decision = bounds_outside(&cache[i].bounds, clip) ? 2 : 1;
+        cache[i].transform_id = transform_id;
+    }
+    if (cache[i].decision == 2) {
         ++s_early_out;
         return 2;
     }
+    cache[i].recheck = 7;
     ++s_early_keep;
     return 1;
 }
