@@ -457,3 +457,11 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
 - Normal private package `PMW2-submit-opt.vpk`, SHA-256 `f7f90de848ce79132b48434cdb4cf4c762d0daf229431f5725e8348c3dd77cc3`. Verified ARM
   archive, title ID, flat image, and local download. Actual Vita FPS and
   timings are pending. Keep `PMW2-draw-distance.vpk` for rollback.
+- Owner Vita journal for the optimized submission VPK (stamp 01:58:49,
+  distance option inactive). The first 1,324-frame Forest 1A window gave
+  14.9 FPS, 67.3 ms game, 37.8 ms renderer and 502 draws/frame (medians).
+  Game-thread VPK comparison: 13.8 FPS, 72.5 ms game and 333 draws/frame;
+  NEON comparison: 15.1 FPS, 66.2 ms game and 543 draws/frame. Routes differ.
+  The new journal still has a 10.4 FPS interval. No exact match to the
+  previous stationary 11 FPS spot was established. The main loading gap
+  was 32.421 s compared with 32.734 s on the game-thread build.
