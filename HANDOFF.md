@@ -831,3 +831,22 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   `0x0055DBC0` and material setup `0x0055D540`. Isolate articulated
   geometry and time it separately before applying assumptions from the
   static path. No VPK or runtime change in this commit.
+
+## Repeatable Forest 2 Linux probe
+
+- `tools/pmw2/probe_forest2.py` creates a separate local flattened guest
+  image that redirects the Forest 1 menu entry to Forest 2. It validates
+  the two table entries and only replaces their display name and archive
+  pointers. Use separate scratch saves and point `PMW2_EXE` at the output.
+  The normal guest image and Vita packaging are unaffected.
+- Two scripted Linux runs reached Forest 2, logged creation of Pacabear
+  and entered gameplay without reported GL errors. The test did not
+  independently confirm the exact on-screen bear interval.
+- The CPU sampler collected 46 game-thread samples across the dense
+  Forest 2 window (frames 1534–1616 in the profiling run). The most
+  frequent named samples included `rec_draw` (8), `0x005661F0` (4)
+  and `0x005493B0` (4). The sample is too small to rank individual
+  routines for an optimization or attribute them specifically to the bear.
+  `0x005661F0` includes material selection, buffer work and draw
+  submission. It is an entry point for separating those costs in a
+  longer capture around a confirmed bear view.
