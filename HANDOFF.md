@@ -507,3 +507,7 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   test exercised CDRAM, main-memory fallback, allocation failure and display
   rejection. Whether the Vita display accepts this fallback is unverified.
   The loading duration baseline remains the normal Vita journals.
+- Final private package `PMW2-auto-frameskip-opt.vpk`, SHA-256 `e773126dcc34cc353045a5c8f501cae0d1cecbe7675afb98ab76a0112252b969`. Verified ARM archive,
+  title ID, flat image, and local download. Automatic frameskip remains
+  enabled. Retain `PMW2-auto-frameskip.vpk` and `PMW2-submit-opt.vpk` as
+  rollbacks. No physical Vita test was available for this package.
