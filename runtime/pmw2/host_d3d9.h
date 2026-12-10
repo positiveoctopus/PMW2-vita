@@ -60,7 +60,7 @@ extern D3DState g_d3d;
 extern uint64_t g_d3d_vertex_rotation_bytes;
 extern uint32_t g_d3d_vertex_rotations;
 /* Game thread only. Set whenever a field copied by rec_state is written. */
-enum { D3D_DIRTY_STATE = 1, D3D_DIRTY_TRANSFORMS = 2, D3D_DIRTY_ALL = 3 };
+enum { D3D_DIRTY_STATE = 1, D3D_DIRTY_TRANSFORMS = 2, D3D_DIRTY_LIGHTS = 4, D3D_DIRTY_ALL = 7 };
 extern unsigned g_d3d_snapshot_dirty;
 
 /* frame statistics (host_d3d9.c) */

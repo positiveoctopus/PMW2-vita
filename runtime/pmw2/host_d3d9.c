@@ -967,9 +967,9 @@ static void dv_SetViewport(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; memc
 static void dv_GetViewport(void) { memcpy(G2H(ARG(1)), g_d3d.viewport, 24); DEV_OK(2); }
 static void dv_SetMaterial(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; memcpy(g_d3d.material, G2H(ARG(1)), 68); DEV_OK(2); }
 static void dv_GetMaterial(void) { memcpy(G2H(ARG(1)), g_d3d.material, 68); DEV_OK(2); }
-static void dv_SetLight(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; if (ARG(1) < 8) memcpy(g_d3d.light[ARG(1)], G2H(ARG(2)), 104); DEV_OK(3); }
+static void dv_SetLight(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_LIGHTS; if (ARG(1) < 8) memcpy(g_d3d.light[ARG(1)], G2H(ARG(2)), 104); DEV_OK(3); }
 static void dv_GetLight(void) { if (ARG(1) < 8) memcpy(G2H(ARG(2)), g_d3d.light[ARG(1)], 104); DEV_OK(3); }
-static void dv_LightEnable(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; if (ARG(1) < 8) g_d3d.light_on[ARG(1)] = ARG(2); DEV_OK(3); }
+static void dv_LightEnable(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_LIGHTS; if (ARG(1) < 8) g_d3d.light_on[ARG(1)] = ARG(2); DEV_OK(3); }
 static void dv_GetLightEnable(void) { MEM32(ARG(2)) = ARG(1) < 8 ? g_d3d.light_on[ARG(1)] : 0; DEV_OK(3); }
 static void dv_SetClipPlane(void) { if (ARG(1) < 6) memcpy(g_d3d.clip[ARG(1)], G2H(ARG(2)), 16); DEV_OK(3); }
 static void dv_GetClipPlane(void) { if (ARG(1) < 6) memcpy(G2H(ARG(2)), g_d3d.clip[ARG(1)], 16); DEV_OK(3); }

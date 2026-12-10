@@ -715,3 +715,25 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   frame timing on Vita still need verification.
 - Private package `PMW2-no-frameskip-resources.vpk`, SHA-256 `98501f887177f0ff0afe9d363e44e9531067d2d78ded52043e0cb4267c598cf6`.
 - Rollback package `PMW2-bounds-cache.vpk`.
+
+## Split lighting snapshots from general render state
+
+- Owner's no-frameskip journal (frame 9589) records 20.0 game FPS,
+  49.9 ms game CPU, 33.6 ms renderer drawing, 0.3 ms flip/GPU wait,
+  and 0.0 ms waiting on the renderer. The existing game and render
+  workers are overlapping. In that capture the game CPU is the
+  limiting stage. One GL error is counted.
+- Light definitions and enable flags now have an independent immutable
+  command-list snapshot, so changing a texture, blend mode, or sampler
+  does not copy the light data. Applying a state block invalidates both.
+  Renderer completion and handoff variables are separated from the
+  producer's frequently written counters on 64-byte boundaries.
+- A focused check exercised independent mutations and 2,000 command
+  list reuse cycles. Linux reached Forest 1 with no reported GL errors.
+  A gameplay interval logged 48,474 general state records and 227 light
+  records. Packing lights with those same general records would copy
+  about 39.8 MiB more light payload than the split in that interval.
+  Real Vita frame times and core usage still require hardware measurement.
+  The game simulation remains sequential and frameskip remains removed.
+- Private package `PMW2-light-snapshots.vpk`, SHA-256 `7c3829ab66b8d29543691dc08a713641b2b613f9cf5a18adba953c2bc046127d`.
+- Rollback package `PMW2-no-frameskip-resources.vpk`.

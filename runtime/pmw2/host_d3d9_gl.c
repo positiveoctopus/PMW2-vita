@@ -38,8 +38,9 @@ typedef struct {
     uint32_t viewport[6];
     int32_t scissor[4];
     float material[17];
-    uint32_t light[8][26], light_on[8];
 } RState;
+typedef struct { uint32_t light[8][26], light_on[8]; } RLights;
+static const RLights *RL;
 typedef struct { float view[16], proj[16], world[16]; } RTransforms;
 static const RTransforms *T;
 static const RState *R;     /* state of the command being executed */   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
@@ -447,10 +448,10 @@ static int prepare_view_lights(LightV L[8]) {
     const float *V = T->view;
     int nl = 0;
     for (int i = 0; i < 8; i++) {
-        if (!R->light_on[i]) continue;
-        const float *l = (const float *)R->light[i];
+        if (!RL->light_on[i]) continue;
+        const float *l = (const float *)RL->light[i];
         LightV *o = &L[nl++];
-        o->type = (int)R->light[i][0];
+        o->type = (int)RL->light[i][0];
         memcpy(o->dif, l + 1, 16); memcpy(o->spe, l + 5, 16); memcpy(o->amb, l + 9, 16);
         if (o->type != 3) {
             for (int k = 0; k < 3; k++)
@@ -687,10 +688,10 @@ static void apply_lights(void) {
     S.xf_rhw = -1;
     for (int i = 0; i < 8; i++) {
         GLenum L = GL_LIGHT0 + (GLenum)i;
-        if (!R->light_on[i]) { glDisable(L); continue; }
+        if (!RL->light_on[i]) { glDisable(L); continue; }
         glEnable(L);
-        const float *l = (const float *)R->light[i];
-        uint32_t type = R->light[i][0];
+        const float *l = (const float *)RL->light[i];
+        uint32_t type = RL->light[i][0];
         glLightfv(L, GL_DIFFUSE, l + 1);
         glLightfv(L, GL_SPECULAR, l + 5);
         glLightfv(L, GL_AMBIENT, l + 9);
@@ -914,7 +915,7 @@ uint32_t g_gpu_native_draws, g_gpu_resident_hits, g_gpu_resident_bytes;
 #endif
 typedef struct { uint32_t type, size; } CmdHdr;
 enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX, CMD_FREE_VERTEX };
-typedef struct { CmdHdr h; uint32_t state, transforms; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
+typedef struct { CmdHdr h; uint32_t state, transforms, lights; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
                  uint32_t soff[16], sstride[16], borrowed;
                  uint64_t bounds_serial;
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
@@ -1403,7 +1404,7 @@ enum { BUFFER_COPIES = 64 };
 typedef struct { uint32_t object, version, address, bytes, payload; } BufferCopy;
 typedef struct {
     uint8_t *buf;
-    uint32_t len, cap, state, transforms, vertex_bytes, epoch;
+    uint32_t len, cap, state, transforms, lights, vertex_bytes, epoch;
     BufferCopy copies[BUFFER_COPIES];
 } Arena;
 static Arena s_arena[2];
@@ -1412,10 +1413,13 @@ static int s_threaded = -1;
 static int s_borrow_vertices;
 /* Only the producer assigns epochs; the renderer publishes completion
  * after consuming every CPU pointer in the list. */
-static uint32_t s_record_epoch = 1, s_completed_epoch;
-static uint64_t s_borrowed_bytes;
+static uint32_t s_record_epoch = 1;
+/* The worker publishes completion once per list. Keep its writes off
+ * the cache line the producer uses for its record epoch and counters. */
+_Alignas(64) static uint32_t s_completed_epoch;
+_Alignas(64) static uint64_t s_borrowed_bytes;
 enum { BORROW_LIMIT = 2u << 20 };
-static volatile int s_busy;
+_Alignas(64) static volatile int s_busy;
 static HostEvent *s_go, *s_done;
 #ifdef __vita__
 static uint32_t s_rendered_frame;
@@ -1526,6 +1530,8 @@ static uint32_t rec_draw_buffer(CmdDraw *draw, uint32_t mask, D3DRes *buffer,
     return rec_buffer(buffer, address, bytes);
 }
 
+static unsigned s_state_records, s_light_records;
+
 static uint32_t rec_state(void) {
     Arena *a = &s_arena[s_rec];
     if (a->state && !(g_d3d_snapshot_dirty & D3D_DIRTY_STATE)) return a->state;
@@ -1538,12 +1544,11 @@ static uint32_t rec_state(void) {
     F(tex, g_d3d.tex) \
     F(viewport, g_d3d.viewport) \
     F(scissor, g_d3d.scissor) \
-    F(material, g_d3d.material) \
-    F(light, g_d3d.light) \
-    F(light_on, g_d3d.light_on)
+    F(material, g_d3d.material)
 #define SAME(field, source) && !memcmp(previous->field, source, sizeof previous->field)
     if (a->state STATE_FIELDS(SAME)) return a->state;
 #undef SAME
+    ++s_state_records;
     a->state = arena_reserve(CMD_DATA, sizeof(RState)) + sizeof(CmdHdr);
     RState *state = (RState *)(a->buf + a->state);
 #define COPY(field, source) memcpy(state->field, source, sizeof state->field);
@@ -1551,6 +1556,24 @@ static uint32_t rec_state(void) {
 #undef COPY
 #undef STATE_FIELDS
     return a->state;
+}
+
+/* Light changes are independent of textures, blending and other common
+ * state changes. Each list owns its immutable copy for the render worker. */
+static uint32_t rec_lights(void) {
+    Arena *a = &s_arena[s_rec];
+    if (a->lights && !(g_d3d_snapshot_dirty & D3D_DIRTY_LIGHTS)) return a->lights;
+    g_d3d_snapshot_dirty &= ~D3D_DIRTY_LIGHTS;
+    const RLights *previous = (const RLights *)(a->buf + a->lights);
+    if (a->lights && !memcmp(previous->light, g_d3d.light, sizeof previous->light) &&
+        !memcmp(previous->light_on, g_d3d.light_on, sizeof previous->light_on))
+        return a->lights;
+    ++s_light_records;
+    a->lights = arena_reserve(CMD_DATA, sizeof(RLights)) + sizeof(CmdHdr);
+    RLights *lights = (RLights *)(a->buf + a->lights);
+    memcpy(lights->light, g_d3d.light, sizeof lights->light);
+    memcpy(lights->light_on, g_d3d.light_on, sizeof lights->light_on);
+    return a->lights;
 }
 
 /* World transforms can change every draw. Keep those snapshots small
@@ -1731,7 +1754,7 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
 #endif
     for (int s = 0; s < 2; s++) if (g_d3d.tss[s][1] > 1) rec_texture(g_d3d.tex[s]);
     {
-        uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState) + sizeof(RTransforms)) + 64u + c.nv * 4u + 16u;
+        uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState) + sizeof(RTransforms) + sizeof(RLights)) + 64u + c.nv * 4u + 16u;
         for (uint32_t streams = used; streams; streams &= streams - 1) {
             unsigned s = (unsigned)__builtin_ctz(streams);
             need += (c.sstride[s] ? c.count * c.sstride[s] : 64u) + 16u;
@@ -1742,10 +1765,12 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
         uint64_t before_state = host_os_perf_counter();
         c.state = rec_state();
         c.transforms = rec_transforms();
+        c.lights = rec_lights();
         s_submit_stats.state += host_os_perf_counter() - before_state;
     } else {
         c.state = rec_state();
         c.transforms = rec_transforms();
+        c.lights = rec_lights();
     }
     for (uint32_t streams = used; streams; streams &= streams - 1) {
         unsigned s = (unsigned)__builtin_ctz(streams);
@@ -1799,6 +1824,7 @@ static void exec_arena(Arena *a) {
             uint64_t t0 = host_os_perf_counter();
             R = (const RState *)(a->buf + c->state);
             T = (const RTransforms *)(a->buf + c->transforms);
+            RL = (const RLights *)(a->buf + c->lights);
             exec_draw(c, a->buf);
             g_gl_draw_ticks += host_os_perf_counter() - t0;
             break; }
@@ -1845,6 +1871,7 @@ static void exec_arena(Arena *a) {
     a->len = 0;
     a->state = a->transforms = a->vertex_bytes = 0;
     __atomic_store_n(&s_completed_epoch, a->epoch, __ATOMIC_RELEASE);
+    a->lights = 0;
     memset(a->copies, 0, sizeof a->copies);
 }
 /* Hands the recorded commands to the renderer (inline mode: runs them). Also done in the middle of a frame when
@@ -1944,6 +1971,10 @@ void d3d_gl_present(uint32_t frame) {
         memset(&s_submit_stats, 0, sizeof s_submit_stats);
     }
     s_submit_sample = (frame % 17u == 0);
+    if (frame % 120u == 0 && (s_state_records || s_light_records)) {
+        host_log("  render snapshots: %u general, %u light records", s_state_records, s_light_records);
+        s_state_records = s_light_records = 0;
+    }
     if ((s_borrowed_bytes || g_d3d_vertex_rotations) && frame % 120u == 0) {
         host_log("  direct vertex/index buffers: %llu KiB referenced, %u rotations, %llu KiB copied at lock",
                  (unsigned long long)(s_borrowed_bytes >> 10), g_d3d_vertex_rotations,
