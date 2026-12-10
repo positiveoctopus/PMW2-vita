@@ -435,3 +435,25 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
 - Private package `PMW2-draw-distance.vpk`, SHA-256 `ce5f7c699c54cbc3fb727319ae02d2009605bcca1a28b112faceda3933cfd5fb`. Verified ARM archive,
   title ID, flat image, and local download. The previous rollback is
   `PMW2-game-thread-opt.vpk`.
+
+## Game-thread optimization from Vita profile
+
+- Diagnostic Forest 1A frames 2340–2628 identified DrawPrimitive at about 29%
+  and CreateVertexBuffer at about 7% of attributed running samples.
+  Use these samples to rank functions. Compare loading and gameplay time
+  only with the normal VPK, as requested by the owner.
+- Direct3D resource allocation now searches a hierarchical bitmap and retains
+  the lowest-free-slot policy, zero-initialized resources and original buffer
+  storage. Resource slot bookkeeping is locked. The differential test filled
+  the resource table and matched the lowest-free reference across 40,000
+  release attempts.
+- The recording thread reuses the most recent snapshot in an arena without
+  comparing all its fields when no snapshot setter was called. A mutation
+  still runs the original exact comparison. Checked snapshot-changing
+  setters, including target viewport changes, state-block restore, and matrix
+  multiplication. The Linux shadow check compared the skipped comparisons
+  against the original logic through Forest 1, with no mismatch or GL errors.
+  A trial reuse of vertex subranges found no hits in this workload and was removed.
+- Normal private package `PMW2-submit-opt.vpk`, SHA-256 `f7f90de848ce79132b48434cdb4cf4c762d0daf229431f5725e8348c3dd77cc3`. Verified ARM
+  archive, title ID, flat image, and local download. Actual Vita FPS and
+  timings are pending. Keep `PMW2-draw-distance.vpk` for rollback.

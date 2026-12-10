@@ -1429,6 +1429,8 @@ static uint32_t rec_buffer(const D3DRes *buffer, uint32_t address, uint32_t byte
 }
 static uint32_t rec_state(void) {
     Arena *a = &s_arena[s_rec];
+    if (a->state && !g_d3d_snapshot_dirty) return a->state;
+    g_d3d_snapshot_dirty = 0;
     const RState *previous = (const RState *)(a->buf + a->state);
 #define STATE_FIELDS(F) \
     F(rs, g_d3d.rs) \

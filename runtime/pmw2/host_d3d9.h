@@ -58,6 +58,8 @@ typedef struct {
     uint32_t rt[4], ds;               /* surface resource index + 1 */
 } D3DState;
 extern D3DState g_d3d;
+/* Game thread only. Set whenever a field copied by rec_state is written. */
+extern int g_d3d_snapshot_dirty;
 
 /* frame statistics (host_d3d9.c) */
 typedef struct { uint32_t draws, prims, clears, sets, locks; } D3DFrameStats;
