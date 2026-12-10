@@ -67,14 +67,53 @@ static void probe_mesh_body(void)
 {'''
 
 
+CACHE_PATH_HOOKS = (
+    ('void sub_0055F1A0(void)\n{',
+     r'''#include <stdio.h>
+extern volatile uint32_t g_host_frames;
+static _Thread_local unsigned mesh_bucket, mesh_count[3];
+void sub_0055F1A0(void)
+{'''),
+    ('loc_0055F1A0: ;',
+     r'''loc_0055F1A0: ;
+    unsigned mesh_path = 0;'''),
+    ('loc_0055F229: ;',
+     r'''loc_0055F229: ;
+    mesh_path = 2;'''),
+    ('loc_0055F240: ;',
+     r'''loc_0055F240: ;
+    if (!mesh_path) mesh_path = 1;'''),
+    ('loc_0055F47E: ;',
+     r'''loc_0055F47E: ;
+    ++mesh_count[mesh_path];
+    if (g_host_frames / 60 != mesh_bucket) {
+        mesh_bucket = g_host_frames / 60;
+        fprintf(stderr, "[mesh work] frame %u: reuse %u, refresh %u, rebuild %u\n",
+                g_host_frames, mesh_count[0], mesh_count[1], mesh_count[2]);
+        for (unsigned i=0; i<3; ++i) mesh_count[i]=0;
+    }'''),
+)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("guest", type=Path, help="generated C unit containing 0x0055F690")
+    parser.add_argument("guest", type=Path, help="generated C unit containing the mesh routines")
     parser.add_argument("output", type=Path, help="instrumented copy for the Linux probe")
+    parser.add_argument("--cache-paths", action="store_true",
+                        help="count stored, refreshed and rebuilt geometry in 0x0055F1A0")
     args = parser.parse_args()
     if args.guest.resolve() == args.output.resolve():
         parser.error("output must be different from the generated source")
     source = args.guest.read_text()
+    if args.cache_paths:
+        if "mesh_count[3]" in source:
+            parser.error("expected a guest without cache path instrumentation")
+        for marker, hook in CACHE_PATH_HOOKS:
+            if source.count(marker) != 1:
+                parser.error(f"expected exactly one cache path marker {marker!r}")
+            source = source.replace(marker, hook, 1)
+        args.output.write_text(source)
+        return
     if source.count(TARGET) != 1 or "probe_mesh_body(" in source:
         parser.error("expected a single uninstrumented 0x0055F690 definition")
     source = source.replace(TARGET, PROBE, 1)

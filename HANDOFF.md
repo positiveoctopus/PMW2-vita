@@ -807,3 +807,27 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   option if its cost and visual role are confirmed. Keep the existing
   geometry investigation going because the bear journal also shows
   a substantial game-thread cost. No runtime or VPK change.
+
+## Verify guest geometry reuse before changing scene culling
+
+- The owner's selective-visibility bear capture ended at 17.8 FPS,
+  56.8 ms game CPU, 27.4 ms renderer and 498 draw calls per frame
+  (medians of the last three reports). The previous early-visibility
+  capture ended at 20.2 FPS, 49.4 ms game, 14.5 ms renderer and 346
+  draw calls per frame. The camera and recorded workload differ.
+  Retain `PMW2-early-visibility.vpk` as the comparison baseline.
+- The Linux `--cache-paths` mode of `probe_mesh_matrices.py` counts
+  which branch of guest function `0x0055F1A0` reached its epilogue.
+  It records early reuse, refresh of cached storage, and a rebuild
+  through `0x0055D9E0`. It changes no draw decisions.
+- In Forest 1 one partial startup interval had 18,920 reuse calls
+  and 425 rebuilds. In each of the next two 60-frame intervals all
+  20,820 calls reused cached geometry. There were no refreshes in
+  those three intervals. The Linux smoke test reached gameplay.
+  These are branch counts, and the Forest 2 bear could use a different
+  branch. An earlier timed scratch run stopped at the main menu, so
+  there are no validated timings for this function.
+- For the sampled static meshes, follow the post-cache submission path
+  `0x0055DBC0` and material setup `0x0055D540`. Isolate articulated
+  geometry and time it separately before applying assumptions from the
+  static path. No VPK or runtime change in this commit.
