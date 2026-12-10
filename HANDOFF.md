@@ -536,3 +536,26 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   with `npx --yes skills install --agent codex --frozen-lockfile`.
   Consult its measurement and static recompilation references for Vita changes.
   The owner's manual VitaShell workflow and existing project references apply.
+
+## Split draw-state snapshots
+
+- The owner timing journal put the rendered-frame median near 13.7 ms for
+  geometry copying and 7 ms for state recording in the final Forest 1A
+  intervals, with alternate visual frames skipped. Around 15 game Presents
+  per second and half as many visual frames matches the screenshot.
+- Following UG1VITA's immutable submission pattern and the Vita port skill's
+  guidance on coarse handoff and measurement, the producer records transforms
+  independently of other render state. A transform change no longer copies
+  lights, textures and other unchanged state. Each arena owns both snapshots.
+  The renderer caches matrix products keyed by the transform snapshot.
+- 2,400 scratch checks matched snapshot contents across mutations and arena
+  reuse. The Linux smoke test reached Forest 1 without OpenGL errors.
+  A counter for frames 1201–1320 counted 128,007,648 state-command bytes
+  versus 151,683,360 estimated for combined snapshots on the same recorded
+  draws (15.6% fewer). This is a byte count and does not measure Vita FPS.
+- Geometry copy timing stays separate, and submission handoff wait is now
+  reported independently. Frameskip remains enabled by default. The package
+  includes the LOADING... label. Use hardware samples to determine the
+  timing gain and whether rotating vertex buffers should follow.
+- Private package `PMW2-split-state.vpk`, SHA-256 `e0086d35049bc4add9e9f587391fe468189a37112b023d8b19fdcd7e8b16ec42`. Verified ARM archive,
+  title ID, flat image, and local download. Rollback `PMW2-drawprimitive-timing.vpk`.

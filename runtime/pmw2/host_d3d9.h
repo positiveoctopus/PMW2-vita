@@ -59,7 +59,8 @@ typedef struct {
 } D3DState;
 extern D3DState g_d3d;
 /* Game thread only. Set whenever a field copied by rec_state is written. */
-extern int g_d3d_snapshot_dirty;
+enum { D3D_DIRTY_STATE = 1, D3D_DIRTY_TRANSFORMS = 2, D3D_DIRTY_ALL = 3 };
+extern unsigned g_d3d_snapshot_dirty;
 
 /* frame statistics (host_d3d9.c) */
 typedef struct { uint32_t draws, prims, clears, sets, locks; } D3DFrameStats;

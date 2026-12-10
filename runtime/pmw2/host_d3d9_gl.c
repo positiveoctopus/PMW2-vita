@@ -35,12 +35,13 @@ uint32_t g_gl_vis[4];
 typedef struct {
     uint32_t rs[256];
     uint32_t ss[2][14], tss[2][33], tex[2];
-    float view[16], proj[16], world[16];
     uint32_t viewport[6];
     int32_t scissor[4];
     float material[17];
     uint32_t light[8][26], light_on[8];
 } RState;
+typedef struct { float view[16], proj[16], world[16]; } RTransforms;
+static const RTransforms *T;
 static const RState *R;     /* state of the command being executed */   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
 static uint32_t s_gl_err_first;
 
@@ -76,7 +77,7 @@ static inline void sh_active(int u) { if (S.active != u) { S.active = u; glActiv
 static void clip_check(const uint8_t *pos, uint32_t stride, uint32_t n, int rhw) {
     int inside = 0, behind = 1;
     uint32_t step = n > 32 ? n / 32 : 1;
-    const float *W = R->world, *V = R->view, *P = R->proj;
+    const float *W = T->world, *V = T->view, *P = T->proj;
     for (uint32_t i = 0; i < n; i += step) {
         float v[3];
         memcpy(v, pos + (size_t)i * stride, sizeof v);
@@ -443,7 +444,7 @@ static void mat_mul(const float *a, const float *b, float *out) {
 static inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static inline void rgba_f(uint32_t c, float o[4]) { o[0] = (c & 255) / 255.0f; o[1] = ((c >> 8) & 255) / 255.0f; o[2] = ((c >> 16) & 255) / 255.0f; o[3] = (c >> 24) / 255.0f; }
 static int prepare_view_lights(LightV L[8]) {
-    const float *V = R->view;
+    const float *V = T->view;
     int nl = 0;
     for (int i = 0; i < 8; i++) {
         if (!R->light_on[i]) continue;
@@ -682,7 +683,7 @@ static void light1(GLenum l, GLenum p, float v) {
 }
 static void apply_lights(void) {
     glMatrixMode(GL_MODELVIEW);
-    glLoadMatrixf(R->view);                              /* lights are given in world space */
+    glLoadMatrixf(T->view);                              /* lights are given in world space */
     S.xf_rhw = -1;
     for (int i = 0; i < 8; i++) {
         GLenum L = GL_LIGHT0 + (GLenum)i;
@@ -781,8 +782,8 @@ static void apply_transforms(int rhw) {
         if (S.xf_rhw == 1 && !memcmp(S.xf_vp, R->viewport, 16)) return;
         S.xf_rhw = 1; memcpy(S.xf_vp, R->viewport, 16);
     } else {
-        if (S.xf_rhw == 0 && !memcmp(S.xf_p, R->proj, 64) && !memcmp(S.xf_v, R->view, 64) && !memcmp(S.xf_w, R->world, 64)) return;
-        S.xf_rhw = 0; memcpy(S.xf_p, R->proj, 64); memcpy(S.xf_v, R->view, 64); memcpy(S.xf_w, R->world, 64);
+        if (S.xf_rhw == 0 && !memcmp(S.xf_p, T->proj, 64) && !memcmp(S.xf_v, T->view, 64) && !memcmp(S.xf_w, T->world, 64)) return;
+        S.xf_rhw = 0; memcpy(S.xf_p, T->proj, 64); memcpy(S.xf_v, T->view, 64); memcpy(S.xf_w, T->world, 64);
     }
     glMatrixMode(GL_PROJECTION);
     if (rhw) {
@@ -796,10 +797,10 @@ static void apply_transforms(int rhw) {
     } else {
         static const float zfix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, -1, 1};
         glLoadMatrixf(zfix);
-        glMultMatrixf(R->proj);
+        glMultMatrixf(T->proj);
         glMatrixMode(GL_MODELVIEW);
-        glLoadMatrixf(R->view);
-        glMultMatrixf(R->world);
+        glLoadMatrixf(T->view);
+        glMultMatrixf(T->world);
     }
 }
 
@@ -913,7 +914,7 @@ uint32_t g_gpu_native_draws, g_gpu_resident_hits, g_gpu_resident_bytes;
 #endif
 typedef struct { uint32_t type, size; } CmdHdr;
 enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX };
-typedef struct { CmdHdr h; uint32_t state; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
+typedef struct { CmdHdr h; uint32_t state, transforms; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
                  uint32_t soff[16], sstride[16];
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
                  uint64_t vertex_serial;
@@ -1063,7 +1064,7 @@ static void scan_bounds(DrawBounds *bounds, const uint8_t *positions,
 }
 
 /* A recorded state is immutable until its command list completes. */
-static const RState *s_matrix_state;
+static const RTransforms *s_matrix_state;
 static float s_world_view[16], s_clip_matrix[16];
 static int s_clip_matrix_ready;
 
@@ -1094,9 +1095,9 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
      * the view, nothing of the draw can show. In PMW2's levels over half of the draws are off screen (journal 9),
      * and skipping them saves their conversion, CPU lighting and submission. */
     int lit = !L.rhw && R->rs[137] && L.a[A_NORMAL].present;
-    if ((lit || (!L.rhw && count >= 4)) && s_matrix_state != R) {
-        mat_mul(R->world, R->view, s_world_view);
-        s_matrix_state = R;
+    if ((lit || (!L.rhw && count >= 4)) && s_matrix_state != T) {
+        mat_mul(T->world, T->view, s_world_view);
+        s_matrix_state = T;
         s_clip_matrix_ready = 0;
     }
     const float *WV = s_world_view;
@@ -1106,7 +1107,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         scan_bounds(&bounds, positions, bounds_stride, count, padded);
         const float *mn = bounds.min, *mx = bounds.max;
         if (!s_clip_matrix_ready) {
-            mat_mul(WV, R->proj, s_clip_matrix);
+            mat_mul(WV, T->proj, s_clip_matrix);
             s_clip_matrix_ready = 1;
         }
         const float *M = s_clip_matrix;
@@ -1287,7 +1288,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         }
         LightV lights[8] = {0};
         int light_count = prepare_view_lights(lights);
-        d3d_gpu_vertices_bind(WV, R->proj, R->material, R->rs, lights, light_count,
+        d3d_gpu_vertices_bind(WV, T->proj, R->material, R->rs, lights, light_count,
                               &gpu_combine, &gpu_layout);
         d3d_gpu_vertex_arrays(&gpu_layout);
     } else
@@ -1355,7 +1356,7 @@ enum { BUFFER_COPIES = 64 };
 typedef struct { uint32_t object, version, address, bytes, payload; } BufferCopy;
 typedef struct {
     uint8_t *buf;
-    uint32_t len, cap, state;
+    uint32_t len, cap, state, transforms;
     BufferCopy copies[BUFFER_COPIES];
 } Arena;
 static Arena s_arena[2];
@@ -1413,7 +1414,7 @@ static uint32_t rec_data(const void *p, uint32_t n) {       /* payload offset */
  * avoids sampling just one side of the alternating frameskip schedule. */
 static int s_submit_sample;
 static struct {
-    uint64_t draw, geometry, state, bytes;
+    uint64_t draw, geometry, state, wait, bytes;
     unsigned frames, draws;
 } s_submit_stats;
 
@@ -1446,17 +1447,14 @@ static uint32_t rec_buffer(const D3DRes *buffer, uint32_t address, uint32_t byte
 }
 static uint32_t rec_state(void) {
     Arena *a = &s_arena[s_rec];
-    if (a->state && !g_d3d_snapshot_dirty) return a->state;
-    g_d3d_snapshot_dirty = 0;
+    if (a->state && !(g_d3d_snapshot_dirty & D3D_DIRTY_STATE)) return a->state;
+    g_d3d_snapshot_dirty &= ~D3D_DIRTY_STATE;
     const RState *previous = (const RState *)(a->buf + a->state);
 #define STATE_FIELDS(F) \
     F(rs, g_d3d.rs) \
     F(ss, g_d3d.ss) \
     F(tss, g_d3d.tss) \
     F(tex, g_d3d.tex) \
-    F(view, g_d3d.xf[2]) \
-    F(proj, g_d3d.xf[3]) \
-    F(world, g_d3d.xf[256]) \
     F(viewport, g_d3d.viewport) \
     F(scissor, g_d3d.scissor) \
     F(material, g_d3d.material) \
@@ -1472,6 +1470,25 @@ static uint32_t rec_state(void) {
 #undef COPY
 #undef STATE_FIELDS
     return a->state;
+}
+
+/* World transforms can change every draw. Keep those snapshots small
+ * and keep the rest of the state shared until it actually changes. */
+static uint32_t rec_transforms(void) {
+    Arena *a = &s_arena[s_rec];
+    if (a->transforms && !(g_d3d_snapshot_dirty & D3D_DIRTY_TRANSFORMS)) return a->transforms;
+    g_d3d_snapshot_dirty &= ~D3D_DIRTY_TRANSFORMS;
+    const RTransforms *previous = (const RTransforms *)(a->buf + a->transforms);
+    if (a->transforms && !memcmp(previous->world, g_d3d.xf[256], sizeof previous->world) &&
+        !memcmp(previous->view, g_d3d.xf[2], sizeof previous->view) &&
+        !memcmp(previous->proj, g_d3d.xf[3], sizeof previous->proj))
+        return a->transforms;
+    a->transforms = arena_reserve(CMD_DATA, sizeof(RTransforms)) + sizeof(CmdHdr);
+    RTransforms *transforms = (RTransforms *)(a->buf + a->transforms);
+    memcpy(transforms->world, g_d3d.xf[256], sizeof transforms->world);
+    memcpy(transforms->view, g_d3d.xf[2], sizeof transforms->view);
+    memcpy(transforms->proj, g_d3d.xf[3], sizeof transforms->proj);
+    return a->transforms;
 }
 
 /* Use game Present intervals, excluding long stalls such as level loads.
@@ -1669,7 +1686,7 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
 #endif
     for (int s = 0; s < 2; s++) if (g_d3d.tss[s][1] > 1) rec_texture(g_d3d.tex[s]);
     {
-        uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState)) + 64u + c.nv * 4u + 16u;
+        uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState) + sizeof(RTransforms)) + 64u + c.nv * 4u + 16u;
         for (uint32_t streams = used; streams; streams &= streams - 1) {
             unsigned s = (unsigned)__builtin_ctz(streams);
             need += (c.sstride[s] ? c.count * c.sstride[s] : 64u) + 16u;
@@ -1679,9 +1696,11 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
     if (s_submit_sample) {
         uint64_t before_state = host_os_perf_counter();
         c.state = rec_state();
+        c.transforms = rec_transforms();
         s_submit_stats.state += host_os_perf_counter() - before_state;
     } else {
         c.state = rec_state();
+        c.transforms = rec_transforms();
     }
     for (uint32_t streams = used; streams; streams &= streams - 1) {
         unsigned s = (unsigned)__builtin_ctz(streams);
@@ -1712,10 +1731,12 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
 void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_t num_vertices, uint32_t start,
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     uint64_t begin = s_submit_sample && !s_skip_frame ? host_os_perf_counter() : 0;
+    uint64_t before_wait = g_gl_wait_ticks;
     rec_draw(type, base_vertex, min_index, num_vertices, start, prims, indexed,
              up_vdata, up_stride, up_idata, up_ifmt);
     if (begin) {
         s_submit_stats.draw += host_os_perf_counter() - begin;
+        s_submit_stats.wait += g_gl_wait_ticks - before_wait;
         ++s_submit_stats.draws;
     }
 }
@@ -1729,6 +1750,7 @@ static void exec_arena(Arena *a) {
             const CmdDraw *c = (const CmdDraw *)h;
             uint64_t t0 = host_os_perf_counter();
             R = (const RState *)(a->buf + c->state);
+            T = (const RTransforms *)(a->buf + c->transforms);
             exec_draw(c, a->buf);
             g_gl_draw_ticks += host_os_perf_counter() - t0;
             break; }
@@ -1766,7 +1788,7 @@ static void exec_arena(Arena *a) {
         o += h->size;
     }
     a->len = 0;
-    a->state = 0;
+    a->state = a->transforms = 0;
     memset(a->copies, 0, sizeof a->copies);
 }
 /* Hands the recorded commands to the renderer (inline mode: runs them). Also done in the middle of a frame when
@@ -1855,12 +1877,12 @@ void d3d_gl_present(uint32_t frame) {
         ++s_submit_stats.frames;
     if (frame % 120u == 0 && s_submit_stats.frames) {
         double ms = 1000.0 / (double)host_os_perf_frequency() / s_submit_stats.frames;
-        uint64_t measured = s_submit_stats.geometry + s_submit_stats.state;
+        uint64_t measured = s_submit_stats.geometry + s_submit_stats.state + s_submit_stats.wait;
         uint64_t other = s_submit_stats.draw > measured ? s_submit_stats.draw - measured : 0;
-        host_log("  Draw submission sampled: %u frames, %u calls; geometry copies %.2f ms (%.1f KiB), state %.2f ms, other %.2f ms per sampled frame",
+        host_log("  Draw submission sampled: %u frames, %u calls; geometry copies %.2f ms (%.1f KiB), state %.2f ms, handoff wait %.2f ms, other %.2f ms per sampled frame",
                  s_submit_stats.frames, s_submit_stats.draws, s_submit_stats.geometry * ms,
                  (double)s_submit_stats.bytes / (1024.0 * s_submit_stats.frames),
-                 s_submit_stats.state * ms, other * ms);
+                 s_submit_stats.state * ms, s_submit_stats.wait * ms, other * ms);
         memset(&s_submit_stats, 0, sizeof s_submit_stats);
     }
     s_submit_sample = (frame % 17u == 0);
