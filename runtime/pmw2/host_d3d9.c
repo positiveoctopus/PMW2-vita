@@ -95,7 +95,11 @@ static uint64_t s_tex_bytes, s_buf_bytes;
 static void res_free(int i) {
     D3DRes *r = &g_d3d_res[i];
     for (int k = 0; k < 6 * D3D_MAX_LEVELS; k++) if (r->mem[k] && r->parent == 0) { s_tex_bytes -= host_size(r->mem[k]); host_free(r->mem[k]); }
-    if (r->data) { s_buf_bytes -= host_size(r->data); host_free(r->data); }
+    if (r->data) {
+        s_buf_bytes -= host_size(r->data);
+        if (d3d_gl_vertex_in_use(r->vertex_epoch)) d3d_gl_retire_vertex(r->data);
+        else host_free(r->data);
+    }
     unsigned word = (unsigned)i / RES_WORD_BITS;
     unsigned group = word / RES_WORD_BITS;
     host_lock_enter(s_lock);
@@ -484,9 +488,26 @@ static void cb_AddDirtyRect(void) { STDCALL_RET(3, S_OK_); }
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
 static uint64_t s_vertex_serial;
 #endif
+uint64_t g_d3d_vertex_rotation_bytes;
+uint32_t g_d3d_vertex_rotations;
 static void bf_Lock(void) {
     D3DRes *r = res_of(ARG(0));
     if (!r) { STDCALL_RET(5, D3DERR_INVALIDCALL_); return; }
+    if (r->kind == RES_VB && d3d_gl_vertex_in_use(r->vertex_epoch)) {
+        uint32_t previous = r->data;
+        /* A full DISCARD lock may drop the previous contents. Partial and
+         * ordinary locks preserve every byte outside the writes. */
+        int discard = (ARG(4) & 0x2000u) && ARG(1) == 0 &&
+                      (!ARG(2) || ARG(2) == r->size);
+        r->data = host_alloc(r->size ? r->size : 4u, discard);
+        ++g_d3d_vertex_rotations;
+        if (!discard) {
+            memcpy(G2H(r->data), G2H(previous), r->size);
+            g_d3d_vertex_rotation_bytes += r->size;
+        }
+        r->vertex_epoch = 0;
+        d3d_gl_retire_vertex(previous);
+    }
     MEM32(ARG(3)) = r->data + ARG(1);
     r->locked++;
     g_d3d_frame.locks++;

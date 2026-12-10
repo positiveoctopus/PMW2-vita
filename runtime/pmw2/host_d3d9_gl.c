@@ -913,9 +913,9 @@ uint32_t g_gpu_native_draws, g_gpu_resident_hits, g_gpu_resident_bytes;
 #endif
 #endif
 typedef struct { uint32_t type, size; } CmdHdr;
-enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX };
+enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX, CMD_FREE_VERTEX };
 typedef struct { CmdHdr h; uint32_t state, transforms; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
-                 uint32_t soff[16], sstride[16];
+                 uint32_t soff[16], sstride[16], borrowed;
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
                  uint64_t vertex_serial;
                  uint32_t vertex_offset;
@@ -1081,7 +1081,8 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         s_nrm = realloc(s_nrm, 12u * s_vtx_cap);
         s_c1 = realloc(s_c1, 4u * s_vtx_cap);
     }
-#define SRC(a) (base + c->soff[(a)->stream] + (a)->offset)
+#define STREAM(stream) ((c->borrowed & (1u << (stream))) ? (const uint8_t *)G2H(c->soff[stream]) : base + c->soff[stream])
+#define SRC(a) (STREAM((a)->stream) + (a)->offset)
     const Attr *a = &L.a[A_POS];
     const uint8_t *positions = SRC(a);
     uint32_t position_stride = sstride[a->stream], position_type = a->type;
@@ -1132,7 +1133,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         (R->tss[0][1] <= 1 || !texture_for(R->tex[0]) || s_tex[R->tex[0] - 1].kind != RES_CUBE) &&
         d3d_gpu_combine(&gpu_combine, R->tss[0], R->rs[60]) && d3d_gpu_vertices_ready()) {
         if (native_vertex_layout(c, R->tss[0][11] & 7u, &gpu_layout)) {
-            const uint8_t *source = base + c->soff[L.a[A_POS].stream];
+            const uint8_t *source = STREAM(L.a[A_POS].stream);
             unsigned bytes = gpu_layout.stride * count;
             gpu_data = resident_vertex_data(c->vertex_serial, c->vertex_offset, bytes, source);
             if (!gpu_data) {
@@ -1202,6 +1203,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 #endif
     }
 #undef SRC
+#undef STREAM
     TMARK(D3D_GL_VERTICES);
     g_gl_dbg[0]++; g_gl_dbg[4] += L.rhw; g_gl_dbg[7] += indexed;
     apply_viewport();
@@ -1341,13 +1343,14 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
 }
 
 /* ---- render thread ----
- * The game thread records each frame (draws with a copy of their vertices and indices and of the state they
+ * The game thread records each frame (draws with immutable vertex references or copies, indices and the state they
  * use, clears, texture releases, the flip) and a second core executes it while the game computes the next
  * frame. The game waits only when the renderer is a whole frame behind. Measured in journal 9: game ~60 ms
  * and renderer ~55 ms per frame, one after the other on one core.
  * PMW2_NOTHREAD=1 (PC) or a file ux0:data/pmw2/nothread (Vita): everything on the game thread, as before. */
 typedef struct { CmdHdr h; uint32_t state, count, rects, flags, color, stencil; float z; } CmdClear;
 typedef struct { CmdHdr h; int32_t i; } CmdRelTex;
+typedef struct { CmdHdr h; uint32_t address; } CmdFreeVertex;
 typedef struct { CmdHdr h; uint32_t frame, jump_sample; } CmdPresent;
 uint32_t pmw2_jump_sample(uint32_t frame);
 typedef struct { CmdHdr h; int32_t i; D3DRes r; uint32_t off[6 * D3D_MAX_LEVELS]; } CmdTex;
@@ -1356,12 +1359,18 @@ enum { BUFFER_COPIES = 64 };
 typedef struct { uint32_t object, version, address, bytes, payload; } BufferCopy;
 typedef struct {
     uint8_t *buf;
-    uint32_t len, cap, state, transforms;
+    uint32_t len, cap, state, transforms, vertex_bytes, epoch;
     BufferCopy copies[BUFFER_COPIES];
 } Arena;
 static Arena s_arena[2];
 static int s_rec, s_exec;                 /* arena the game records into, arena the render thread executes */
 static int s_threaded = -1;
+static int s_borrow_vertices;
+/* Only the producer assigns epochs; the renderer publishes completion
+ * after consuming every CPU pointer in the list. */
+static uint32_t s_record_epoch = 1, s_completed_epoch;
+static uint64_t s_borrowed_bytes;
+enum { BORROW_LIMIT = 2u << 20 };
 static volatile int s_busy;
 static HostEvent *s_go, *s_done;
 #ifdef __vita__
@@ -1445,6 +1454,35 @@ static uint32_t rec_buffer(const D3DRes *buffer, uint32_t address, uint32_t byte
     *copy = (BufferCopy){buffer->obj, buffer->version, address, bytes, payload};
     return payload;
 }
+int d3d_gl_vertex_in_use(uint32_t epoch) {
+    return epoch && (int32_t)(epoch - __atomic_load_n(&s_completed_epoch, __ATOMIC_ACQUIRE)) > 0;
+}
+
+void d3d_gl_retire_vertex(uint32_t address) {
+    if (!ensure(sizeof(CmdFreeVertex))) host_fatal("vertex retirement cannot fit in a command list");
+    uint32_t offset = arena_reserve(CMD_FREE_VERTEX, sizeof(uint32_t));
+    CmdFreeVertex *command = (CmdFreeVertex *)(s_arena[s_rec].buf + offset);
+    command->address = address;
+}
+
+static uint32_t rec_vertex(CmdDraw *draw, unsigned stream, D3DRes *buffer,
+                           uint32_t address, uint32_t bytes) {
+    Arena *arena = &s_arena[s_rec];
+    if (s_borrow_vertices && buffer && buffer->kind == RES_VB && !buffer->locked &&
+        address >= buffer->data && address - buffer->data <= buffer->size &&
+        bytes <= buffer->size - (address - buffer->data) &&
+        (buffer->vertex_epoch == s_record_epoch || buffer->size <= BORROW_LIMIT - arena->vertex_bytes)) {
+        if (buffer->vertex_epoch != s_record_epoch) {
+            arena->vertex_bytes += buffer->size;
+            buffer->vertex_epoch = s_record_epoch;
+        }
+        draw->borrowed |= 1u << stream;
+        s_borrowed_bytes += bytes;
+        return address;
+    }
+    return rec_buffer(buffer, address, bytes);
+}
+
 static uint32_t rec_state(void) {
     Arena *a = &s_arena[s_rec];
     if (a->state && !(g_d3d_snapshot_dirty & D3D_DIRTY_STATE)) return a->state;
@@ -1706,7 +1744,7 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
         unsigned s = (unsigned)__builtin_ctz(streams);
         uint32_t n = c.sstride[s] ? c.count * c.sstride[s] : 64u;
         uint32_t vb = up_vdata && s == 0 ? 0 : g_d3d.stream[s].vb;
-        c.soff[s] = rec_buffer(vb ? &g_d3d_res[vb - 1] : NULL,
+        c.soff[s] = rec_vertex(&c, s, vb ? &g_d3d_res[vb - 1] : NULL,
                                sbase[s] + first * c.sstride[s], n);
     }
     if (indexed) {
@@ -1761,6 +1799,7 @@ static void exec_arena(Arena *a) {
             exec_clear(c->count, a->buf + c->rects, c->flags, c->color, c->z, c->stencil);
             g_gl_draw_ticks += host_os_perf_counter() - t0;
             break; }
+        case CMD_FREE_VERTEX: host_free(((const CmdFreeVertex *)h)->address); break;
         case CMD_RELTEX: release_texture_now(((const CmdRelTex *)h)->i); break;
         case CMD_TEX: { const CmdTex *c = (const CmdTex *)h; exec_texture(c->i, &c->r, c->off, a->buf); break; }
         case CMD_PRESENT: {
@@ -1788,13 +1827,16 @@ static void exec_arena(Arena *a) {
         o += h->size;
     }
     a->len = 0;
-    a->state = a->transforms = 0;
+    a->state = a->transforms = a->vertex_bytes = 0;
+    __atomic_store_n(&s_completed_epoch, a->epoch, __ATOMIC_RELEASE);
     memset(a->copies, 0, sizeof a->copies);
 }
 /* Hands the recorded commands to the renderer (inline mode: runs them). Also done in the middle of a frame when
  * the list grows past 8 MB: while loading a level the game draws for seconds without a flip, and the list
  * grew until memory ran out (test 13 crash). */
 static void handoff(void) {
+    s_arena[s_rec].epoch = s_record_epoch++;
+    if (!s_record_epoch) s_record_epoch = 1;
     if (s_threaded <= 0) { exec_arena(&s_arena[s_rec]); return; }
     uint64_t t0 = host_os_perf_counter();
     while (__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) host_os_event_wait(s_done, 100);
@@ -1866,6 +1908,9 @@ void d3d_gl_present(uint32_t frame) {
         host_os_data_path("no_frameskip", path, sizeof path);
         s_frame_skip.enabled = !getenv("PMW2_NO_FRAMESKIP") && host_os_stat(path, &dir, &sz) != 0;
         host_log("  automatic frameskip: %s", s_frame_skip.enabled ? "enabled below 15 FPS" : "disabled");
+        host_os_data_path("copy_vertices", path, sizeof path);
+        s_borrow_vertices = s_threaded && !getenv("PMW2_COPY_VERTICES") && host_os_stat(path, &dir, &sz) != 0;
+        host_log("  direct vertex buffers: %s", s_borrow_vertices ? "enabled" : "disabled");
         g_gl_thread_on = s_threaded;
         host_log("  renderer: %s", s_threaded ? "own thread (second core), one frame behind the game" : "on the game thread");
     }
@@ -1886,6 +1931,13 @@ void d3d_gl_present(uint32_t frame) {
         memset(&s_submit_stats, 0, sizeof s_submit_stats);
     }
     s_submit_sample = (frame % 17u == 0);
+    if ((s_borrowed_bytes || g_d3d_vertex_rotations) && frame % 120u == 0) {
+        host_log("  direct vertex buffers: %llu KiB referenced, %u rotations, %llu KiB copied at lock",
+                 (unsigned long long)(s_borrowed_bytes >> 10), g_d3d_vertex_rotations,
+                 (unsigned long long)(g_d3d_vertex_rotation_bytes >> 10));
+        s_borrowed_bytes = g_d3d_vertex_rotation_bytes = 0;
+        g_d3d_vertex_rotations = 0;
+    }
     int skipped = s_skip_frame;
     s_frame_started = s_skip_frame = 0;
     if (s_frame_skip.enabled) {

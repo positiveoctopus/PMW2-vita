@@ -33,6 +33,7 @@ typedef struct {
     uint64_t vertex_serial;          /* unique per vertex-buffer allocation or unlock */
 #endif
     int locked;
+    uint32_t vertex_epoch;             /* game thread: last list borrowing this backing store */
 } D3DRes;
 
 #define D3D_MAX_RES 8192
@@ -58,6 +59,8 @@ typedef struct {
     uint32_t rt[4], ds;               /* surface resource index + 1 */
 } D3DState;
 extern D3DState g_d3d;
+extern uint64_t g_d3d_vertex_rotation_bytes;
+extern uint32_t g_d3d_vertex_rotations;
 /* Game thread only. Set whenever a field copied by rec_state is written. */
 enum { D3D_DIRTY_STATE = 1, D3D_DIRTY_TRANSFORMS = 2, D3D_DIRTY_ALL = 3 };
 extern unsigned g_d3d_snapshot_dirty;

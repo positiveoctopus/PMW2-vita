@@ -559,3 +559,26 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   timing gain and whether rotating vertex buffers should follow.
 - Private package `PMW2-split-state.vpk`, SHA-256 `e0086d35049bc4add9e9f587391fe468189a37112b023d8b19fdcd7e8b16ec42`. Verified ARM archive,
   title ID, flat image, and local download. Rollback `PMW2-drawprimitive-timing.vpk`.
+
+## Direct vertex buffers for the render worker
+
+- Following the Vita port skill and UG1VITA's in-flight geometry lifetime,
+  draw commands reference eligible unlocked vertex buffers until the render
+  worker finishes reading them. Each command list can reference up to 2 MiB
+  of distinct backing allocations. Transient vertex data, indices, and
+  copies into GPU staging memory still use the existing paths.
+- An in-flight vertex buffer gets fresh backing on write. Full DISCARD
+  skips copying the old bytes. Partial and ordinary locks preserve them.
+  The worker frees retired allocations in command order.
+- A focused lock test covered full DISCARD, partial locks, completed
+  command lists, and preservation of old backing. Both paths reached
+  Forest 1 in Linux smoke tests with no reported GL errors. One 120-frame
+  interval logged 241,696 KiB of vertex references, 75 backing rotations,
+  and no preserved-data copies at lock. The reference counter includes
+  repeated draws. Vita framerate and the cost of the menu rotations
+  remain unmeasured.
+- Frameskip stays enabled. Create an empty `copy_vertices` marker beside
+  `draw_distance.txt` and restart to restore vertex snapshots for an A/B
+  comparison. Linux can use `PMW2_COPY_VERTICES=1`.
+- Private package `PMW2-direct-vertices.vpk`, SHA-256 `c7367720f130fe7dc3c0725f26fedf289a58bc543b29e493ecf931c2dd389c89`.
+- Rollback package `PMW2-split-state.vpk`.
