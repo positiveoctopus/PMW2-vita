@@ -382,3 +382,22 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   were 544 versus 543. Game time was 66.2 ms versus 72.5 ms, with 0.0 ms
   median renderer wait in both; gameplay paths may differ. The main loading
   gap stayed at 32.7 s. Prioritize a Vita profile of the game thread now.
+
+## Game-thread draw setup
+
+- The Linux sampling baseline identified draw recording as a recurring cost.
+  FVF draws now reuse the decoded layout while the format is unchanged and
+  resolve only stream 0. Declarations still decode their actual format and
+  resolve the streams they reference. The same mask drives reservation and
+  snapshot writes. Out-of-range declaration streams are rejected.
+- 1,200 emulated Cortex-A9 draw setups matched the previous layout, primitive
+  and used-stream results, including declarations, missing bindings and
+  immediate data. Median FVF setup instructions fell from 648 to 256 in this
+  isolated test, excluding library copy and fill bodies. Linux reached Forest
+  1 with zero GL errors. The hardware impact remains unmeasured, and profiling
+  the translated gameplay functions remains the highest-value next task.
+- References supplied by the owner: UG1VITA for GXM geometry and visibility,
+  PES5Vita for profiling and static recompilation, NFS II SE Vita for vitaGL
+  and Cg shaders, and Cuphead Vita for its documented texture-memory tradeoffs.
+- Private package `PMW2-game-thread-opt.vpk`, SHA-256 `83577558d5fb89526a0d695c5b0585924da905340e0f3fd65ac3e294941d35ea`. Verified ARM archive,
+  title ID and flat image. Keep `PMW2-visibility-neon.vpk` for rollback.

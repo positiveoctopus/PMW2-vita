@@ -1493,25 +1493,44 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
                  uint32_t prims, int indexed, uint32_t up_vdata, uint32_t up_stride, uint32_t up_idata, uint32_t up_ifmt) {
     if (!s_ready || !prims) return;
     if (s_skip_rt) { g_gl_dbg[1]++; return; }
-    CmdDraw c;
-    memset(&c, 0, sizeof c);
-    if (g_d3d.decl) layout_decl(g_d3d.decl, &c.L);
-    else layout_fvf(g_d3d.fvf, &c.L);
+    CmdDraw c = {0};
+    uint32_t used = 1;
+    if (g_d3d.decl) {
+        layout_decl(g_d3d.decl, &c.L);
+        used = 0;
+        for (int k = 0; k < A_COUNT; ++k)
+            if (c.L.a[k].present) {
+                unsigned stream = (unsigned)c.L.a[k].stream;
+                if (stream >= 16) { g_gl_dbg[3]++; return; }
+                used |= 1u << stream;
+            }
+    } else {
+        /* FVF layouts always use stream 0 and are determined entirely by the FVF word. */
+        static Layout fvf_layout;
+        static uint32_t previous_fvf;
+        if (!fvf_layout.a[A_POS].present || previous_fvf != g_d3d.fvf) {
+            layout_fvf(g_d3d.fvf, &fvf_layout);
+            previous_fvf = g_d3d.fvf;
+        }
+        c.L = fvf_layout;
+    }
     if (!c.L.a[A_POS].present) { g_gl_dbg[2]++; return; }
     c.mode = prim_mode(type, prims, &c.nv);
     if (!c.nv) return;
-    uint32_t sbase[16], used = 0;
-    for (int s = 0; s < 16; s++) {
-        sbase[s] = 0;
-        if (up_vdata && s == 0) { sbase[0] = up_vdata; c.sstride[0] = up_stride; continue; }
-        uint32_t vb = g_d3d.stream[s].vb;
-        if (vb) { sbase[s] = g_d3d_res[vb - 1].data + g_d3d.stream[s].offset; c.sstride[s] = g_d3d.stream[s].stride; }
-    }
-    for (int k = 0; k < A_COUNT; k++)
-        if (c.L.a[k].present) {
-            if (!sbase[c.L.a[k].stream]) { g_gl_dbg[3]++; return; }          /* unbound stream */
-            used |= 1u << c.L.a[k].stream;
+    uint32_t sbase[16];
+    for (uint32_t streams = used; streams; streams &= streams - 1) {
+        unsigned stream = (unsigned)__builtin_ctz(streams);
+        if (up_vdata && stream == 0) {
+            sbase[0] = up_vdata;
+            c.sstride[0] = up_stride;
+        } else {
+            uint32_t vb = g_d3d.stream[stream].vb;
+            if (!vb) { g_gl_dbg[3]++; return; }
+            sbase[stream] = g_d3d_res[vb - 1].data + g_d3d.stream[stream].offset;
+            c.sstride[stream] = g_d3d.stream[stream].stride;
+            if (!sbase[stream]) { g_gl_dbg[3]++; return; }
         }
+    }
     uint32_t first;
     if (indexed) { first = (uint32_t)((int32_t)min_index + base_vertex); c.count = num_vertices; }
     else { first = start; c.count = c.nv; }
@@ -1535,17 +1554,20 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
     for (int s = 0; s < 2; s++) if (g_d3d.tss[s][1] > 1) rec_texture(g_d3d.tex[s]);
     {
         uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState)) + 64u + c.nv * 4u + 16u;
-        for (int s = 0; s < 16; s++) if (used & (1u << s)) need += (c.sstride[s] ? c.count * c.sstride[s] : 64u) + 16u;
+        for (uint32_t streams = used; streams; streams &= streams - 1) {
+            unsigned s = (unsigned)__builtin_ctz(streams);
+            need += (c.sstride[s] ? c.count * c.sstride[s] : 64u) + 16u;
+        }
         if (!ensure(need)) { g_gl_dbg[3]++; return; }
     }
     c.state = rec_state();
-    for (int s = 0; s < 16; s++)               /* the vertices the draw reads, copied (the game rewrites them) */
-        if (used & (1u << s)) {
-            uint32_t n = c.sstride[s] ? c.count * c.sstride[s] : 64u;
-            uint32_t vb = up_vdata && s == 0 ? 0 : g_d3d.stream[s].vb;
-            c.soff[s] = rec_buffer(vb ? &g_d3d_res[vb - 1] : NULL,
-                                   sbase[s] + first * c.sstride[s], n);
-        }
+    for (uint32_t streams = used; streams; streams &= streams - 1) {
+        unsigned s = (unsigned)__builtin_ctz(streams);
+        uint32_t n = c.sstride[s] ? c.count * c.sstride[s] : 64u;
+        uint32_t vb = up_vdata && s == 0 ? 0 : g_d3d.stream[s].vb;
+        c.soff[s] = rec_buffer(vb ? &g_d3d_res[vb - 1] : NULL,
+                               sbase[s] + first * c.sstride[s], n);
+    }
     if (indexed) {
         uint32_t ib = up_idata, fmt = up_ifmt;
         const D3DRes *buffer = NULL;
