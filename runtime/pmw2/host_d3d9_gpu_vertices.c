@@ -21,6 +21,16 @@ static struct {
     GLint texture, texture_mask, diffuse_mask, factor, fog, fog_color, alpha;
 } s_gpu;
 
+static struct {
+    int valid;
+    float world_view[16], projection[16], material[16];
+    float sources[4], ambient[4], light_params[4];
+    int light_count;
+    float lights[8][7][4];
+    float texture_mask[4], diffuse_mask[4], factor[4];
+    float fog[4], fog_color[4], alpha[4];
+} s_gpu_u;
+
 static void unpack_color(uint32_t color, float out[4]) {
     out[0] = ((color >> 16) & 255) / 255.0f;
     out[1] = ((color >> 8) & 255) / 255.0f;
@@ -156,48 +166,99 @@ void d3d_gpu_vertices_bind(const float *world_view, const float *projection, con
     int has_c0 = layout->color0 != GPU_MISSING_ATTRIBUTE;
     int has_c1 = layout->color1 != GPU_MISSING_ATTRIBUTE;
     glUseProgram(s_gpu.program);
-    glUniformMatrix4fv(s_gpu.world_view, 1, GL_FALSE, world_view);
-    glUniformMatrix4fv(s_gpu.projection, 1, GL_FALSE, projection);
-    glUniform4fv(s_gpu.material, 4, material);
-    glUniform4f(s_gpu.sources, material_source(rs[145], rs[141], has_c0, has_c1),
-                material_source(rs[147], rs[141], has_c0, has_c1),
-                material_source(rs[146], rs[141], has_c0, has_c1),
-                material_source(rs[148], rs[141], has_c0, has_c1));
+    int v = s_gpu_u.valid;
+    if (!v || memcmp(s_gpu_u.world_view, world_view, 64) != 0) {
+        memcpy(s_gpu_u.world_view, world_view, 64);
+        glUniformMatrix4fv(s_gpu.world_view, 1, GL_FALSE, world_view);
+    }
+    if (!v || memcmp(s_gpu_u.projection, projection, 64) != 0) {
+        memcpy(s_gpu_u.projection, projection, 64);
+        glUniformMatrix4fv(s_gpu.projection, 1, GL_FALSE, projection);
+    }
+    if (!v || memcmp(s_gpu_u.material, material, 64) != 0) {
+        memcpy(s_gpu_u.material, material, 64);
+        glUniform4fv(s_gpu.material, 4, material);
+    }
+    float sources[4] = {
+        material_source(rs[145], rs[141], has_c0, has_c1),
+        material_source(rs[147], rs[141], has_c0, has_c1),
+        material_source(rs[146], rs[141], has_c0, has_c1),
+        material_source(rs[148], rs[141], has_c0, has_c1)
+    };
+    if (!v || memcmp(s_gpu_u.sources, sources, 16) != 0) {
+        memcpy(s_gpu_u.sources, sources, 16);
+        glUniform4fv(s_gpu.sources, 1, sources);
+    }
     float ambient[4], fog_color[4];
     unpack_color(rs[139], ambient);
     unpack_color(rs[34], fog_color);
-    glUniform4fv(s_gpu.ambient, 1, ambient);
-    glUniform4f(s_gpu.light_params, (float)light_count, material[16],
-                (float)(rs[29] != 0), (float)layout->native_colors);
-
-    float packed[8][7][4];
-    for (int i = 0; i < light_count; i++) {
-        const LightV *l = &lights[i];
-        memcpy(packed[i][0], l->pos, sizeof l->pos);
-        packed[i][0][3] = (float)l->type;
-        memcpy(packed[i][1], l->dir, sizeof l->dir);
-        packed[i][1][3] = l->range;
-        memcpy(packed[i][2], (const float[4]){l->a0, l->a1, l->a2, 0}, sizeof packed[i][2]);
-        memcpy(packed[i][3], (const float[4]){l->falloff, l->cos_th, l->cos_ph, 0}, sizeof packed[i][3]);
-        memcpy(packed[i][4], l->amb, sizeof l->amb);
-        memcpy(packed[i][5], l->dif, sizeof l->dif);
-        memcpy(packed[i][6], l->spe, sizeof l->spe);
+    if (!v || memcmp(s_gpu_u.ambient, ambient, 16) != 0) {
+        memcpy(s_gpu_u.ambient, ambient, 16);
+        glUniform4fv(s_gpu.ambient, 1, ambient);
     }
-    if (light_count) glUniform4fv(s_gpu.lights, 7 * light_count, &packed[0][0][0]);
-    glUniform1i(s_gpu.texture, 0);
-    glUniform4fv(s_gpu.texture_mask, 1, combine->texture_mask);
-    glUniform4fv(s_gpu.diffuse_mask, 1, combine->diffuse_mask);
-    glUniform4fv(s_gpu.factor, 1, combine->factor);
+    float lp[4] = { (float)light_count, material[16], (float)(rs[29] != 0), (float)layout->native_colors };
+    if (!v || memcmp(s_gpu_u.light_params, lp, 16) != 0) {
+        memcpy(s_gpu_u.light_params, lp, 16);
+        glUniform4fv(s_gpu.light_params, 1, lp);
+    }
+    if (light_count) {
+        float packed[8][7][4];
+        for (int i = 0; i < light_count; i++) {
+            const LightV *l = &lights[i];
+            memcpy(packed[i][0], l->pos, sizeof l->pos);
+            packed[i][0][3] = (float)l->type;
+            memcpy(packed[i][1], l->dir, sizeof l->dir);
+            packed[i][1][3] = l->range;
+            memcpy(packed[i][2], (const float[4]){l->a0, l->a1, l->a2, 0}, sizeof packed[i][2]);
+            memcpy(packed[i][3], (const float[4]){l->falloff, l->cos_th, l->cos_ph, 0}, sizeof packed[i][3]);
+            memcpy(packed[i][4], l->amb, sizeof l->amb);
+            memcpy(packed[i][5], l->dif, sizeof l->dif);
+            memcpy(packed[i][6], l->spe, sizeof l->spe);
+        }
+        size_t lbytes = (size_t)light_count * sizeof packed[0];
+        if (!v || s_gpu_u.light_count != light_count || memcmp(s_gpu_u.lights, packed, lbytes) != 0) {
+            memcpy(s_gpu_u.lights, packed, lbytes);
+            s_gpu_u.light_count = light_count;
+            glUniform4fv(s_gpu.lights, 7 * light_count, &packed[0][0][0]);
+        }
+    } else {
+        s_gpu_u.light_count = 0;
+    }
+    if (!v) glUniform1i(s_gpu.texture, 0);
+    if (!v || memcmp(s_gpu_u.texture_mask, combine->texture_mask, 16) != 0) {
+        memcpy(s_gpu_u.texture_mask, combine->texture_mask, 16);
+        glUniform4fv(s_gpu.texture_mask, 1, combine->texture_mask);
+    }
+    if (!v || memcmp(s_gpu_u.diffuse_mask, combine->diffuse_mask, 16) != 0) {
+        memcpy(s_gpu_u.diffuse_mask, combine->diffuse_mask, 16);
+        glUniform4fv(s_gpu.diffuse_mask, 1, combine->diffuse_mask);
+    }
+    if (!v || memcmp(s_gpu_u.factor, combine->factor, 16) != 0) {
+        memcpy(s_gpu_u.factor, combine->factor, 16);
+        glUniform4fv(s_gpu.factor, 1, combine->factor);
+    }
     uint32_t fog_mode = rs[35] ? rs[35] : rs[140];
     fog_mode = fog_mode == 0 || fog_mode == 3 ? 3 : fog_mode == 1 ? 1 : 2;
     float near, far, density;
     memcpy(&near, &rs[36], sizeof near);
     memcpy(&far, &rs[37], sizeof far);
     memcpy(&density, &rs[38], sizeof density);
-    glUniform4f(s_gpu.fog, rs[28] ? (float)fog_mode : 0.0f, density, far, far - near);
-    glUniform4fv(s_gpu.fog_color, 1, fog_color);
-    glUniform4f(s_gpu.alpha, rs[15] && rs[25] <= 8 ? (float)rs[25] : 0.0f,
-                (rs[24] & 255) / 255.0f, 0.0f, 0.0f);
+    float fog[4] = { rs[28] ? (float)fog_mode : 0.0f, density, far, far - near };
+    if (!v || memcmp(s_gpu_u.fog, fog, 16) != 0) {
+        memcpy(s_gpu_u.fog, fog, 16);
+        glUniform4fv(s_gpu.fog, 1, fog);
+    }
+    if (!v || memcmp(s_gpu_u.fog_color, fog_color, 16) != 0) {
+        memcpy(s_gpu_u.fog_color, fog_color, 16);
+        glUniform4fv(s_gpu.fog_color, 1, fog_color);
+    }
+    float alpha[4] = { rs[15] && rs[25] <= 8 ? (float)rs[25] : 0.0f,
+                       (rs[24] & 255) / 255.0f, 0.0f, 0.0f };
+    if (!v || memcmp(s_gpu_u.alpha, alpha, 16) != 0) {
+        memcpy(s_gpu_u.alpha, alpha, 16);
+        glUniform4fv(s_gpu.alpha, 1, alpha);
+    }
+    s_gpu_u.valid = 1;
 }
 
 static void vertex_array(GLuint slot, GLint size, GLenum type, GLboolean normalized, unsigned stride, unsigned offset) {

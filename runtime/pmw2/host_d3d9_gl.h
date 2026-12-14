@@ -23,8 +23,10 @@ uint64_t d3d_gl_upload_bytes(void);
 /* platform side: create the context (once), show the frame */
 int host_gfx_begin(int w, int h);
 void host_gfx_present(void);
+extern volatile uint64_t g_host_load_activity;
 #ifdef __vita__
 void host_gfx_show_loading(void);
+void host_gfx_update_loading(uint32_t anim_tick, uint32_t elapsed_ms, int active, int first_show);
 #endif
 /* the render thread takes the GL context (Linux: OSMesa is per thread; Vita: nothing to do) */
 void host_gfx_thread_attach(void);

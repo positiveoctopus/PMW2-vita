@@ -14,7 +14,24 @@
 
 D3DRes g_d3d_res[D3D_MAX_RES];
 D3DState g_d3d;
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 unsigned g_d3d_snapshot_dirty = D3D_DIRTY_ALL;
+uint32_t g_d3d_transform_serial = 1;
+
+static const uint8_t k_rs_used[256] = {
+    [7]=1, [14]=1, [15]=1, [19]=1, [20]=1, [22]=1, [23]=1, [24]=1, [25]=1,
+    [27]=1, [28]=1, [29]=1, [34]=1, [35]=1, [36]=1, [37]=1, [38]=1, [60]=1,
+    [137]=1, [139]=1, [140]=1, [141]=1, [143]=1, [145]=1, [146]=1, [147]=1,
+    [148]=1, [168]=1, [174]=1
+};
+static const uint8_t k_tss_used[33] = {
+    [1]=1, [2]=1, [3]=1, [4]=1, [5]=1, [6]=1, [11]=1
+};
+static const uint8_t k_ss_used[14] = {
+    [1]=1, [2]=1, [5]=1, [6]=1, [7]=1, [11]=1
+};
 D3DFrameStats g_d3d_frame;
 static uint64_t s_swap_ticks;
 static int s_gfx_ok;
@@ -592,7 +609,7 @@ static void dc_GetDeclaration(void) {
 
 /* ===================== State blocks, queries, swap chain ===================== */
 static void sb_Capture(void) { D3DRes *r = res_of(ARG(0)); memcpy(G2H(r->data), &g_d3d, sizeof g_d3d); STDCALL_RET(1, S_OK_); }
-static void sb_Apply(void) { g_d3d_snapshot_dirty = D3D_DIRTY_ALL; D3DRes *r = res_of(ARG(0)); memcpy(&g_d3d, G2H(r->data), sizeof g_d3d); STDCALL_RET(1, S_OK_); }
+static void sb_Apply(void) { g_d3d_snapshot_dirty = D3D_DIRTY_ALL; g_d3d_transform_serial++; D3DRes *r = res_of(ARG(0)); memcpy(&g_d3d, G2H(r->data), sizeof g_d3d); STDCALL_RET(1, S_OK_); }
 static void q_GetType(void) { D3DRes *r = res_of(ARG(0)); STDCALL_RET(1, r->fmt); }
 static void q_GetDataSize(void) { D3DRes *r = res_of(ARG(0)); STDCALL_RET(1, r->fmt == 9u /* OCCLUSION */ ? 4u : r->fmt == 8u ? 4u : 4u); }
 static void q_Issue(void) { STDCALL_RET(2, S_OK_); }
@@ -944,8 +961,14 @@ static void dv_Clear(void) {
 
 static void set_matrix(uint32_t t, uint32_t m) {
     if (t < 512) {
-        memcpy(g_d3d.xf[t], G2H(m), 64);
-        if (t == 2 || t == 3 || t == 256) g_d3d_snapshot_dirty |= D3D_DIRTY_TRANSFORMS;
+        const void *src = G2H(m);
+        if (memcmp(g_d3d.xf[t], src, 64) != 0) {
+            memcpy(g_d3d.xf[t], src, 64);
+            if (t == 2 || t == 3 || t == 256) {
+                g_d3d_snapshot_dirty |= D3D_DIRTY_TRANSFORMS;
+                g_d3d_transform_serial++;
+            }
+        }
     }
 }
 static void dv_SetTransform(void) { set_matrix(ARG(1), ARG(2)); g_d3d_frame.sets++; DEV_OK(3); }
@@ -956,20 +979,71 @@ static void dv_MultiplyTransform(void) {
         float a[16], b[16], r[16];
         memcpy(a, g_d3d.xf[t], 64);
         memcpy(b, G2H(ARG(2)), 64);
+#if defined(__ARM_NEON)
+        float32x4_t b0 = vld1q_f32(&b[0]);
+        float32x4_t b1 = vld1q_f32(&b[4]);
+        float32x4_t b2 = vld1q_f32(&b[8]);
+        float32x4_t b3 = vld1q_f32(&b[12]);
+        for (int i = 0; i < 4; i++) {
+            const float *ar = &a[i * 4];
+            float32x4_t acc = vmulq_n_f32(b0, ar[0]);
+            acc = vmlaq_n_f32(acc, b1, ar[1]);
+            acc = vmlaq_n_f32(acc, b2, ar[2]);
+            acc = vmlaq_n_f32(acc, b3, ar[3]);
+            vst1q_f32(&r[i * 4], acc);
+        }
+#else
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 4; j++) r[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j] + a[i * 4 + 3] * b[12 + j];
-        memcpy(g_d3d.xf[t], r, 64);
-        if (t == 2 || t == 3 || t == 256) g_d3d_snapshot_dirty |= D3D_DIRTY_TRANSFORMS;
+#endif
+        if (memcmp(g_d3d.xf[t], r, 64) != 0) {
+            memcpy(g_d3d.xf[t], r, 64);
+            if (t == 2 || t == 3 || t == 256) {
+                g_d3d_snapshot_dirty |= D3D_DIRTY_TRANSFORMS;
+                g_d3d_transform_serial++;
+            }
+        }
     }
     DEV_OK(3);
 }
-static void dv_SetViewport(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; memcpy(g_d3d.viewport, G2H(ARG(1)), 24); DEV_OK(2); }
+static void dv_SetViewport(void) {
+    const void *src = G2H(ARG(1));
+    if (memcmp(g_d3d.viewport, src, 24) != 0) {
+        memcpy(g_d3d.viewport, src, 24);
+        g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+    }
+    DEV_OK(2);
+}
 static void dv_GetViewport(void) { memcpy(G2H(ARG(1)), g_d3d.viewport, 24); DEV_OK(2); }
-static void dv_SetMaterial(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; memcpy(g_d3d.material, G2H(ARG(1)), 68); DEV_OK(2); }
+static void dv_SetMaterial(void) {
+    const void *src = G2H(ARG(1));
+    if (memcmp(g_d3d.material, src, 68) != 0) {
+        memcpy(g_d3d.material, src, 68);
+        g_d3d_snapshot_dirty |= D3D_DIRTY_MATERIAL;
+    }
+    DEV_OK(2);
+}
 static void dv_GetMaterial(void) { memcpy(G2H(ARG(1)), g_d3d.material, 68); DEV_OK(2); }
-static void dv_SetLight(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_LIGHTS; if (ARG(1) < 8) memcpy(g_d3d.light[ARG(1)], G2H(ARG(2)), 104); DEV_OK(3); }
+static void dv_SetLight(void) {
+    uint32_t idx = ARG(1);
+    if (idx < 8) {
+        const void *src = G2H(ARG(2));
+        if (memcmp(g_d3d.light[idx], src, 104) != 0) {
+            memcpy(g_d3d.light[idx], src, 104);
+            g_d3d_snapshot_dirty |= D3D_DIRTY_LIGHTS;
+        }
+    }
+    DEV_OK(3);
+}
 static void dv_GetLight(void) { if (ARG(1) < 8) memcpy(G2H(ARG(2)), g_d3d.light[ARG(1)], 104); DEV_OK(3); }
-static void dv_LightEnable(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_LIGHTS; if (ARG(1) < 8) g_d3d.light_on[ARG(1)] = ARG(2); DEV_OK(3); }
+static void dv_LightEnable(void) {
+    uint32_t idx = ARG(1), on = ARG(2);
+    if (idx < 8 && g_d3d.light_on[idx] != on) {
+        g_d3d.light_on[idx] = on;
+        g_d3d_snapshot_dirty |= D3D_DIRTY_LIGHTS;
+    }
+    DEV_OK(3);
+}
 static void dv_GetLightEnable(void) { MEM32(ARG(2)) = ARG(1) < 8 ? g_d3d.light_on[ARG(1)] : 0; DEV_OK(3); }
 static void dv_SetClipPlane(void) { if (ARG(1) < 6) memcpy(g_d3d.clip[ARG(1)], G2H(ARG(2)), 16); DEV_OK(3); }
 static void dv_GetClipPlane(void) { if (ARG(1) < 6) memcpy(G2H(ARG(2)), g_d3d.clip[ARG(1)], 16); DEV_OK(3); }
@@ -977,7 +1051,7 @@ static void dv_SetRenderState(void) {
     uint32_t state = ARG(1), value = ARG(2);
     if (state < 256 && g_d3d.rs[state] != value) {
         g_d3d.rs[state] = value;
-        g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+        if (k_rs_used[state]) g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
     }
     g_d3d_frame.sets++;
     DEV_OK(3);
@@ -1011,7 +1085,7 @@ static void dv_SetTexture(void) {
         uint32_t texture = ARG(2) ? (uint32_t)idx_of(ARG(2)) + 1u : 0;
         if (g_d3d.tex[s] != texture) {
             g_d3d.tex[s] = texture;
-            if (s < 2) g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+            if (s < 2) g_d3d_snapshot_dirty |= D3D_DIRTY_MATERIAL;
         }
     }
     g_d3d_frame.sets++;
@@ -1022,7 +1096,7 @@ static void dv_SetTextureStageState(void) {
     uint32_t stage_index = ARG(1), state = ARG(2), value = ARG(3);
     if (stage_index < 8 && state < 33 && g_d3d.tss[stage_index][state] != value) {
         g_d3d.tss[stage_index][state] = value;
-        g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+        if (stage_index < 2 && k_tss_used[state]) g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
     }
     g_d3d_frame.sets++;
     DEV_OK(4);
@@ -1032,7 +1106,7 @@ static void dv_SetSamplerState(void) {
     uint32_t sampler = stage(ARG(1)), state = ARG(2), value = ARG(3);
     if (sampler < 16 && state < 14 && g_d3d.ss[sampler][state] != value) {
         g_d3d.ss[sampler][state] = value;
-        g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+        if (sampler < 2 && k_ss_used[state]) g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
     }
     g_d3d_frame.sets++;
     DEV_OK(4);
@@ -1042,7 +1116,14 @@ static void dv_SetPaletteEntries(void) { DEV_OK(3); }
 static void dv_GetPaletteEntries(void) { memset(G2H(ARG(2)), 0xFF, 1024); DEV_OK(3); }
 static void dv_SetCurrentTexturePalette(void) { DEV_OK(2); }
 static void dv_GetCurrentTexturePalette(void) { MEM32(ARG(1)) = 0; DEV_OK(2); }
-static void dv_SetScissorRect(void) { g_d3d_snapshot_dirty |= D3D_DIRTY_STATE; memcpy(g_d3d.scissor, G2H(ARG(1)), 16); DEV_OK(2); }
+static void dv_SetScissorRect(void) {
+    const void *src = G2H(ARG(1));
+    if (memcmp(g_d3d.scissor, src, 16) != 0) {
+        memcpy(g_d3d.scissor, src, 16);
+        g_d3d_snapshot_dirty |= D3D_DIRTY_STATE;
+    }
+    DEV_OK(2);
+}
 static void dv_GetScissorRect(void) { memcpy(G2H(ARG(1)), g_d3d.scissor, 16); DEV_OK(2); }
 static void dv_SetSoftwareVertexProcessing(void) { DEV_OK(2); }
 static void dv_GetSoftwareVertexProcessing(void) { STDCALL_RET(1, 0); }
@@ -1200,6 +1281,7 @@ static uint32_t make_device(void) {
 #undef D
     s_device = obj_new("IDirect3DDevice9", TABLE(IDirect3DDevice9, ov), gen_stubs_IDirect3DDevice9_count, -1);
     g_d3d_snapshot_dirty = D3D_DIRTY_ALL;
+    g_d3d_transform_serial++;
     /* default state (D3D9 defaults that matter to a renderer) */
     for (int s = 0; s < 16; s++) { g_d3d.ss[s][1] = g_d3d.ss[s][2] = g_d3d.ss[s][3] = 1; g_d3d.ss[s][5] = g_d3d.ss[s][6] = 1; }
     for (int t = 0; t < 512; t++) for (int k = 0; k < 4; k++) g_d3d.xf[t][k * 5] = 1.0f;

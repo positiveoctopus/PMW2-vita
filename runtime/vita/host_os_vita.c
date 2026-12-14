@@ -125,7 +125,9 @@ static void log_drain(void) {
     log_io_write(s_log_buf[b], n);
     host_lock_leave(s_log_io);
 }
+#include "cpu_placement.h"
 static int log_writer(SceSize args, void *argp) {
+    pmw2_cpu_pin_log_thread();
     (void)args;
     (void)argp;
     for (;;) {
@@ -257,6 +259,7 @@ void host_profile_start(void *game_cpu);   /* host_profile_vita.c */
 void host_profile_stop(void);
 static void big_body(void *arg) {
     (void)arg;
+    pmw2_cpu_register_current("game_main", PMW2_ROLE_MAIN, PMW2_CORE_USER0);
     int slot = stack_watch_begin(s_big_size);
     host_profile_start(recomp_cpu_base);   /* version de profil seulement (sinon : rien) */
     s_big_fn();
@@ -285,6 +288,7 @@ typedef struct { void (*fn)(void *); void *arg; uint32_t stack; } ThreadStart;
 static void thread_body(void *p) {
     ThreadStart t = *(ThreadStart *)p;
     free(p);
+    pmw2_cpu_uninherit_worker();
     int slot = stack_watch_begin(t.stack);
     t.fn(t.arg);
     stack_watch_end(slot);
@@ -328,7 +332,12 @@ void host_os_thread_info(uint32_t tid, char *out, size_t size, uint64_t *cpu_us)
 int host_os_has_focus(void) { return 1; }
 int host_os_key_down(uint32_t dik) { (void)dik; return 0; }
 
-const char *host_os_exe_file(void) { return "app0:PMW2_flat.exe"; }
+const char *host_os_exe_file(void) {
+    SceIoStat st;
+    if (sceIoGetstat(DATA_DIR "/PMW2_flat.exe", &st) >= 0)
+        return DATA_DIR "/PMW2_flat.exe";
+    return "app0:PMW2_flat.exe";
+}
 const char *host_os_game_dir(void) { return DATA_DIR; }
 const char *host_os_save_dir(void) {
     sceIoMkdir(DATA_DIR "/save", 0777);

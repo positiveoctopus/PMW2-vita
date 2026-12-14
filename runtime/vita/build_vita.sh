@@ -61,8 +61,9 @@ RT="runtime/common/host_runtime.c runtime/common/host_heap.c runtime/common/host
     runtime/port/host_port_main.c runtime/port/host_port_imports.c runtime/port/host_port_kernel32.c
     runtime/port/host_port_files.c runtime/port/host_port_user32.c runtime/port/host_port_system.c
     runtime/port/host_port_dinput8.c runtime/port/host_port_net.c
-    runtime/pmw2/host_pmw2.c runtime/pmw2/host_pmw2_input.c runtime/pmw2/host_pmw2_prompts.c runtime/pmw2/host_d3d9.c runtime/pmw2/gen_d3d9_stubs.c runtime/pmw2/host_d3d9_gl.c runtime/pmw2/host_d3d9_gpu_vertices.c runtime/pmw2/host_pmw2_ogg.c
+    runtime/pmw2/host_pmw2.c runtime/pmw2/host_pmw2_input.c runtime/pmw2/host_pmw2_prompts.c runtime/pmw2/host_d3d9.c runtime/pmw2/gen_d3d9_stubs.c runtime/pmw2/host_d3d9_gl.c runtime/pmw2/host_d3d9_gpu_vertices.c runtime/pmw2/host_pmw2_ogg.c runtime/pmw2/host_pmw2_fastload.c runtime/pmw2/host_pmw2_fastmath.c runtime/pmw2/host_pmw2_bink.c
     runtime/vita/host_os_vita.c runtime/vita/host_pad_vita.c runtime/vita/host_vita_main.c
+    runtime/vita/cpu_placement.c
     runtime/vita/host_emutls_vita.c runtime/vita/host_audio_vita.c runtime/vita/host_gfx_vita.c runtime/vita/host_profile_vita.c
     work/gen/patch_imports.c"
 for f in $RT; do
@@ -72,7 +73,8 @@ echo "link..."
 LIBS="-lvorbisfile -lvorbis -logg -lvitaGL -lvitashark -lSceShaccCgExt -lmathneon -lSceShaccCg_stub -ltaihen_stub -lSceKernelDmacMgr_stub \
     -lSceGxm_stub -lSceDisplay_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceAppUtil_stub -lSceCtrl_stub \
     -lSceLibKernel_stub -lSceSysmem_stub -lSceKernelThreadMgr_stub -lSceProcessmgr_stub \
-    -lSceIofilemgr_stub -lSceRtc_stub -lScePower_stub -lSceAudio_stub -lSceTouch_stub -lstdc++ \
+    -lSceIofilemgr_stub -lSceRtc_stub -lScePower_stub -lSceAudio_stub -lSceTouch_stub -lSceAvPlayer_stub_weak -lSceSysmodule_stub \
+    -lkubridge_stub_weak -lstdc++ \
     -Wl,--whole-archive -lpthread -Wl,--no-whole-archive -lm -lc"
 $CC -Wl,-q -o $OUT/pmw2.elf $OBJ/rt_*.o $OBJ/part_*.o $OBJ/dispatch_table.o $OBJ/missing_stubs.o $LIBS
 # vita-elf-create needs ~3.6 KB free after the code segment, before the data segment's page: when the code ends
@@ -92,6 +94,23 @@ arm-vita-eabi-size $OUT/pmw2.elf
 echo ".vpk..."
 vita-elf-create $OUT/pmw2.elf $OUT/pmw2.velf > /dev/null
 vita-make-fself -c $OUT/pmw2.velf $OUT/eboot.bin > /dev/null
-vita-mksfoex -s TITLE_ID=PMW200001 -d ATTRIBUTE2=12 "Pac-Man World 2" $OUT/param.sfo
-vita-pack-vpk -s $OUT/param.sfo -b $OUT/eboot.bin -a work/PMW2_flat.exe=PMW2_flat.exe $OUT/pmw2.vpk > /dev/null
+if [ ! -f "$OUT/sce_sys/icon0.png" ]; then
+  python3 -I tools/vita_gates/make_placeholder_assets.py "$OUT/sce_sys"
+fi
+vita-mksfoex -s TITLE_ID=PMW200001 -s APP_VER=01.00 -d ATTRIBUTE2=12 "Pac-Man World 2" $OUT/param.sfo
+EXTRA_VPK_ARGS=()
+if [ "${PMW2_BUNDLE_FLAT_EXE:-0}" = "1" ] && [ -f work/PMW2_flat.exe ]; then
+  EXTRA_VPK_ARGS+=(-a work/PMW2_flat.exe=PMW2_flat.exe)
+fi
+vita-pack-vpk -s $OUT/param.sfo -b $OUT/eboot.bin \
+  -a "$OUT/sce_sys/icon0.png=sce_sys/icon0.png" \
+  -a "$OUT/sce_sys/livearea/contents/bg.png=sce_sys/livearea/contents/bg.png" \
+  -a "$OUT/sce_sys/livearea/contents/startup.png=sce_sys/livearea/contents/startup.png" \
+  -a "$OUT/sce_sys/livearea/contents/template.xml=sce_sys/livearea/contents/template.xml" \
+  "${EXTRA_VPK_ARGS[@]}" \
+  $OUT/pmw2.vpk > /dev/null
+python3 tools/vita_gates/check_vpk.py $OUT/pmw2.vpk
+if [ "${PMW2_BUNDLE_FLAT_EXE:-0}" != "1" ]; then
+  python3 tools/vita_gates/check_vpk_contents.py $OUT/pmw2.vpk
+fi
 ls -la $OUT/eboot.bin $OUT/pmw2.vpk

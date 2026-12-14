@@ -12,3 +12,18 @@
 0x0043D0C0
 0x0043A5F0
 0x0043C260
+
+# Fast loading D3DX9 DXT texture codecs (host_pmw2_fastload.c) - verified 100% vs *_guest()
+0x00593481   # Decode565
+0x00594805   # DecodeDXT1
+0x00594945   # DecodeDXT3
+0x005949C8   # DecodeDXT5
+0x00593A0D   # OptimizeRGB
+0x00593F84   # EncodeDXT1Color
+0x00594B04   # EncodeDXT1
+0x00589542   # CD3DXCodec_DXT::DecodeRow
+
+# Global 3D engine math & vertex buffer expansion (host_pmw2_fastmath.c) - verified 100% vs *_guest()
+0x005493B0   # mat4_mul (NEON)
+0x005495F0   # vec3_transform4 (NEON)
+0x0055F1A0   # mesh_prepare_vb

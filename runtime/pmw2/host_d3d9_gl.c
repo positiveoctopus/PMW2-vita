@@ -28,22 +28,30 @@ static int s_ready;
 static int s_rt_w, s_rt_h;
 static int s_skip_rt;            /* drawing into a render target other than the back buffer (not handled yet) */
 static uint32_t s_unsupported_logged[8];
+volatile uint64_t g_host_load_activity;
 uint32_t g_gl_dbg[9];   /* drawn, skipped: render target, no position, unbound stream, rhw, lit, decl, indexed; culled */
 uint32_t g_gl_vis[4];
 /* What the renderer reads of the game's Direct3D state, copied at each draw (the render thread runs a frame
  * behind the game, which keeps changing g_d3d). Only stages 0 and 1 are drawn. */
+#ifdef __vita__
+#include "cpu_placement.h"
+#endif
 typedef struct {
     uint32_t rs[256];
-    uint32_t ss[2][14], tss[2][33], tex[2];
+    uint32_t ss[2][14], tss[2][33];
     uint32_t viewport[6];
     int32_t scissor[4];
-    float material[17];
 } RState;
+typedef struct {
+    uint32_t tex[2];
+    float material[17];
+} RMaterialTex;
 typedef struct { uint32_t light[8][26], light_on[8]; } RLights;
 static const RLights *RL;
 typedef struct { float view[16], proj[16], world[16]; } RTransforms;
 static const RTransforms *T;
-static const RState *R;     /* state of the command being executed */   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
+static const RState *R;
+static const RMaterialTex *M;     /* state of the command being executed */   /* draws: some vertex inside the view, all outside, all behind the camera; GL errors */
 static uint32_t s_gl_err_first;
 
 /* ---- GL state shadow ----
@@ -477,7 +485,7 @@ static void light_vertices(CV *v, const float *nrm, const uint32_t *c1a, uint32_
     const uint32_t *rs = R->rs;
     LightV L[8];
     int nl = prepare_view_lights(L);
-    const float *m = R->material;                 /* Diffuse, Ambient, Specular, Emissive, Power */
+    const float *m = M->material;                 /* Diffuse, Ambient, Specular, Emissive, Power */
     float gamb[4]; rgba_f(argb_to_rgba(rs[139]), gamb);
     int cv = rs[141] != 0, spec_on = rs[29] != 0;
     /* Material sources are fixed for the draw. Unpack only colors the material reads. */
@@ -638,8 +646,8 @@ static int apply_stages(void) {
             if (S.cap[C_TEX0 + s] != 0) { sh_active(s); sh_cap(C_TEX0 + s, 0); CUBE_ENABLE(glDisable); }
             continue;
         }
-        GLuint id = texture_for(R->tex[s]);
-        int cube = id && s_tex[R->tex[s] - 1].kind == RES_CUBE;
+        GLuint id = texture_for(M->tex[s]);
+        int cube = id && s_tex[M->tex[s] - 1].kind == RES_CUBE;
         /* No texture on the stage: in D3D, D3DTA_TEXTURE then reads opaque white. PMW2's lit models use
          * colour = DIFFUSE, alpha = TEXTURE with no texture; vitaGL read alpha 0 there and the models vanished. */
         int white = !id;
@@ -652,8 +660,8 @@ static int apply_stages(void) {
         else { sh_cap(C_TEX0 + s, 1); glDisable(GL_TEXTURE_CUBE_MAP); }
 #endif
         if (S.bound[s] != id) { S.bound[s] = id; glBindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, id); }
-        if (!white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&s_tex[R->tex[s] - 1]),
-                                  &s_tex[R->tex[s] - 1].samp);
+        if (!white) apply_sampler(s, cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, tex_sample_levels(&s_tex[M->tex[s] - 1]),
+                                  &s_tex[M->tex[s] - 1].samp);
         uint32_t *ts = R->tss[s], *e = S.env[s];
         if (e[0] != ts[1] || e[1] != ts[2] || e[2] != ts[3] || e[3] != ts[4] || e[4] != ts[5] || e[5] != ts[6] || e[6] != R->rs[60]) {
             e[0] = ts[1]; e[1] = ts[2]; e[2] = ts[3]; e[3] = ts[4]; e[4] = ts[5]; e[5] = ts[6]; e[6] = R->rs[60];
@@ -747,7 +755,7 @@ static void apply_state(int lit, int has_color) {
         sh_cap(C_LIGHTING, 1);
         float amb[4]; color4(rs[139], amb);
         glLightModelfv(GL_LIGHT_MODEL_AMBIENT, amb);
-        const float *m = R->material;           /* Diffuse, Ambient, Specular, Emissive, Power */
+        const float *m = M->material;           /* Diffuse, Ambient, Specular, Emissive, Power */
         int cv = rs[141] && has_color;
         glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, m);
         glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, m + 4);
@@ -915,7 +923,7 @@ uint32_t g_gpu_native_draws, g_gpu_resident_hits, g_gpu_resident_bytes;
 #endif
 typedef struct { uint32_t type, size; } CmdHdr;
 enum { CMD_DATA, CMD_STATE, CMD_DRAW, CMD_CLEAR, CMD_RELTEX, CMD_PRESENT, CMD_TEX, CMD_FREE_VERTEX };
-typedef struct { CmdHdr h; uint32_t state, transforms, lights; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
+typedef struct { CmdHdr h; uint32_t state, material, transforms, lights; Layout L; GLenum mode; uint32_t nv, count, indexed, ifmt, idata; int32_t ioff;
                  uint32_t soff[16], sstride[16], borrowed, visibility_check;
                  uint64_t bounds_serial;
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
@@ -1180,7 +1188,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     int has_c1 = L.a[A_COLOR1].present;
     unsigned normal_offset = sizeof(CV) * count;
     if (lit && (R->tss[0][1] <= 1 || R->tss[1][1] <= 1) &&
-        (R->tss[0][1] <= 1 || !texture_for(R->tex[0]) || s_tex[R->tex[0] - 1].kind != RES_CUBE) &&
+        (R->tss[0][1] <= 1 || !texture_for(M->tex[0]) || s_tex[M->tex[0] - 1].kind != RES_CUBE) &&
         d3d_gpu_combine(&gpu_combine, R->tss[0], R->rs[60]) && d3d_gpu_vertices_ready()) {
         if (native_vertex_layout(c, R->tss[0][11] & 7u, &gpu_layout)) {
             const uint8_t *source = STREAM(L.a[A_POS].stream);
@@ -1342,7 +1350,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         }
         LightV lights[8] = {0};
         int light_count = prepare_view_lights(lights);
-        d3d_gpu_vertices_bind(WV, T->proj, R->material, R->rs, lights, light_count,
+        d3d_gpu_vertices_bind(WV, T->proj, M->material, R->rs, lights, light_count,
                               &gpu_combine, &gpu_layout);
         d3d_gpu_vertex_arrays(&gpu_layout);
     } else
@@ -1378,7 +1386,19 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         glDrawElements(mode, (GLsizei)nv, GL_UNSIGNED_SHORT, idx);
 #endif
     } else {
+#ifdef __vita__
+        if (nv > 0xC000u && mode == GL_TRIANGLES) {
+            for (uint32_t off = 0; off < nv; off += 0xC000u) {
+                uint32_t chunk = nv - off;
+                if (chunk > 0xC000u) chunk = 0xC000u;
+                glDrawArrays(mode, (GLint)off, (GLsizei)chunk);
+            }
+        } else {
+            glDrawArrays(mode, 0, (GLsizei)nv);
+        }
+#else
         glDrawArrays(mode, 0, (GLsizei)nv);
+#endif
     }
 #ifdef __vita__
 #ifdef PMW2_GPU_VERTICES
@@ -1411,7 +1431,7 @@ enum { BUFFER_COPIES = 64 };
 typedef struct { uint32_t object, version, address, bytes, payload; } BufferCopy;
 typedef struct {
     uint8_t *buf;
-    uint32_t len, cap, state, transforms, lights, vertex_bytes, epoch;
+    uint32_t len, cap, state, material, transforms, lights, vertex_bytes, epoch;
     BufferCopy copies[BUFFER_COPIES];
 } Arena;
 static Arena s_arena[2];
@@ -1549,10 +1569,8 @@ static uint32_t rec_state(void) {
     F(rs, g_d3d.rs) \
     F(ss, g_d3d.ss) \
     F(tss, g_d3d.tss) \
-    F(tex, g_d3d.tex) \
     F(viewport, g_d3d.viewport) \
-    F(scissor, g_d3d.scissor) \
-    F(material, g_d3d.material)
+    F(scissor, g_d3d.scissor)
 #define SAME(field, source) && !memcmp(previous->field, source, sizeof previous->field)
     if (a->state STATE_FIELDS(SAME)) return a->state;
 #undef SAME
@@ -1564,6 +1582,21 @@ static uint32_t rec_state(void) {
 #undef COPY
 #undef STATE_FIELDS
     return a->state;
+}
+
+static uint32_t rec_material(void) {
+    Arena *a = &s_arena[s_rec];
+    if (a->material && !(g_d3d_snapshot_dirty & D3D_DIRTY_MATERIAL)) return a->material;
+    g_d3d_snapshot_dirty &= ~D3D_DIRTY_MATERIAL;
+    const RMaterialTex *prev = (const RMaterialTex *)(a->buf + a->material);
+    if (a->material && !memcmp(prev->tex, g_d3d.tex, sizeof prev->tex) &&
+        !memcmp(prev->material, g_d3d.material, sizeof prev->material))
+        return a->material;
+    a->material = arena_reserve(CMD_DATA, sizeof(RMaterialTex)) + sizeof(CmdHdr);
+    RMaterialTex *mat = (RMaterialTex *)(a->buf + a->material);
+    memcpy(mat->tex, g_d3d.tex, sizeof mat->tex);
+    memcpy(mat->material, g_d3d.material, sizeof mat->material);
+    return a->material;
 }
 
 /* Light changes are independent of textures, blending and other common
@@ -1747,17 +1780,14 @@ static unsigned early_visibility(const CmdDraw *draw, uint32_t first, const uint
         cache[i].ready = 1;
     }
     const float *world = g_d3d.xf[256], *view = g_d3d.xf[2], *proj = g_d3d.xf[3];
-    static RTransforms previous;
+    static uint32_t last_serial;
     static float clip[16];
     static uint32_t transform_id;
-    if (!transform_id || memcmp(previous.world, world, 64) ||
-        memcmp(previous.view, view, 64) || memcmp(previous.proj, proj, 64)) {
+    if (!transform_id || last_serial != g_d3d_transform_serial) {
         float world_view[16];
         mat_mul(world, view, world_view);
         mat_mul(world_view, proj, clip);
-        memcpy(previous.world, world, 64);
-        memcpy(previous.view, view, 64);
-        memcpy(previous.proj, proj, 64);
+        last_serial = g_d3d_transform_serial;
         if (++transform_id == 0) {
             /* Discard decisions before the counter reuses an identifier. */
             for (unsigned j = 0; j < 1024; ++j) cache[j].transform_id = 0;
@@ -1851,7 +1881,7 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
 #endif
     for (int s = 0; s < 2; s++) if (g_d3d.tss[s][1] > 1) rec_texture(g_d3d.tex[s]);
     {
-        uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState) + sizeof(RTransforms) + sizeof(RLights)) + 64u + c.nv * 4u + 16u;
+        uint32_t need = (uint32_t)(sizeof(CmdDraw) + sizeof(RState) + sizeof(RMaterialTex) + sizeof(RTransforms) + sizeof(RLights)) + 64u + c.nv * 4u + 16u;
         for (uint32_t streams = used; streams; streams &= streams - 1) {
             unsigned s = (unsigned)__builtin_ctz(streams);
             need += (c.sstride[s] ? c.count * c.sstride[s] : 64u) + 16u;
@@ -1861,11 +1891,13 @@ static void rec_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uin
     if (s_submit_sample) {
         uint64_t before_state = host_os_perf_counter();
         c.state = rec_state();
+        c.material = rec_material();
         c.transforms = rec_transforms();
         c.lights = rec_lights();
         s_submit_stats.state += host_os_perf_counter() - before_state;
     } else {
         c.state = rec_state();
+        c.material = rec_material();
         c.transforms = rec_transforms();
         c.lights = rec_lights();
     }
@@ -1920,6 +1952,7 @@ static void exec_arena(Arena *a) {
             const CmdDraw *c = (const CmdDraw *)h;
             uint64_t t0 = host_os_perf_counter();
             R = (const RState *)(a->buf + c->state);
+            M = (const RMaterialTex *)(a->buf + c->material);
             T = (const RTransforms *)(a->buf + c->transforms);
             RL = (const RLights *)(a->buf + c->lights);
             exec_draw(c, a->buf);
@@ -1958,6 +1991,7 @@ static void exec_arena(Arena *a) {
                          input_to_submit);
 #ifdef __vita__
             s_rendered_frame = present->frame + 1u;
+            if ((s_rendered_frame % 600u) == 0u) pmw2_cpu_report();
 #endif
             g_gl_swap_ticks += host_os_perf_counter() - t0;
             break; }
@@ -1966,7 +2000,7 @@ static void exec_arena(Arena *a) {
         o += h->size;
     }
     a->len = 0;
-    a->state = a->transforms = a->vertex_bytes = 0;
+    a->state = a->material = a->transforms = a->vertex_bytes = 0;
     __atomic_store_n(&s_completed_epoch, a->epoch, __ATOMIC_RELEASE);
     a->lights = 0;
     memset(a->copies, 0, sizeof a->copies);
@@ -1990,9 +2024,13 @@ static void render_thread(void *arg) {
     (void)arg;
     host_gfx_thread_attach();
 #ifdef __vita__
+    extern volatile uint64_t g_icall_count;
+    pmw2_cpu_register_current("render_gl", PMW2_ROLE_RENDER, PMW2_CORE_USER1);
     uint32_t last_present = host_os_ticks_ms();
     uint32_t displayed_frame = 0;
     int displayed = 0, loading_shown = 0;
+    uint32_t loading_start_ms = 0, last_loading_ms = 0, last_act_ms = 0, anim_tick = 0;
+    uint64_t last_act = 0;
     char path[128];
     int dir;
     int64_t size;
@@ -2002,12 +2040,34 @@ static void render_thread(void *arg) {
     for (;;) {
         while (!__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE)) {
 #ifdef __vita__
-            if (loading_enabled && displayed && !loading_shown && host_os_ticks_ms() - last_present >= 1000u) {
-                host_gfx_show_loading();
-                loading_shown = 1;
+            if (loading_enabled && displayed) {
+                uint32_t now_ms = host_os_ticks_ms();
+                if (!loading_shown && now_ms - last_present >= 1000u) {
+                    loading_shown = 1;
+                    loading_start_ms = now_ms;
+                    last_loading_ms = now_ms;
+                    last_act = g_icall_count + __atomic_load_n(&g_host_load_activity, __ATOMIC_RELAXED);
+                    last_act_ms = now_ms;
+                    anim_tick = 0;
+                    host_gfx_update_loading(0, 0, 1, 1);
+                } else if (loading_shown && now_ms - last_loading_ms >= 90u) {
+                    uint64_t cur_act = g_icall_count + __atomic_load_n(&g_host_load_activity, __ATOMIC_RELAXED);
+                    if (cur_act != last_act) {
+                        last_act = cur_act;
+                        last_act_ms = now_ms;
+                        anim_tick++;
+                    }
+                    int active = (now_ms - last_act_ms) < 4000u;
+                    host_gfx_update_loading(anim_tick, now_ms - loading_start_ms, active, 0);
+                    last_loading_ms = now_ms;
+                }
             }
 #endif
+            #ifdef __vita__
+            host_os_event_wait(s_go, loading_shown ? 50 : 100);
+#else
             host_os_event_wait(s_go, 100);
+#endif
         }
         exec_arena(&s_arena[s_exec]);
 #ifdef __vita__

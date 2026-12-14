@@ -18,27 +18,27 @@ static void w_DirectSoundCreate8(void) {
 static void w_InitCommonControls(void) { STDCALL_RET(0, 0); }
 static void w_patch_dummy1(void) { CDECL_RET(0); }
 
-/* Bink: movies are converted to H.264 + AAC for the Vita's hardware decoder (not done yet). Until then the
- * game is told the file can't be opened. */
-static void w__BinkOpen_8(void) { host_log("  BinkOpen(\"%s\") -> no video yet", ARG(0) ? (const char *)G2H(ARG(0)) : ""); STDCALL_RET(2, 0); }
-static void w__BinkClose_4(void) { STDCALL_RET(1, 0); }
+/* Bink: hardware H.264 + AAC playback via SceAvPlayer on Vita (host_pmw2_bink.c),
+ * with instant safe fallback (return 0) whenever the matching .mp4 is absent. */
+void pmw2_bink_open_8(void);
+void pmw2_bink_close_4(void);
+void pmw2_bink_set_volume_12(void);
+void pmw2_bink_wait_4(void);
+void pmw2_bink_do_frame_4(void);
+void pmw2_bink_next_frame_4(void);
+void pmw2_bink_copy_to_buffer_rect_44(void);
 static void w__BinkSetSoundSystem_8(void) { STDCALL_RET(2, 1); }
 static void w__BinkOpenDirectSound_4(void) { STDCALL_RET(1, 0); }
-static void w__BinkSetVolume_12(void) { STDCALL_RET(3, 0); }
-static void w__BinkWait_4(void) { STDCALL_RET(1, 0); }
-static void w__BinkDoFrame_4(void) { STDCALL_RET(1, 0); }
-static void w__BinkNextFrame_4(void) { STDCALL_RET(1, 0); }
-static void w__BinkCopyToBufferRect_44(void) { STDCALL_RET(11, 0); }
 
 const HostShim host_port_pmw2_shims[] = {
     {"DirectSoundCreate8", w_DirectSoundCreate8},
     {"InitCommonControls", w_InitCommonControls},
     {"#1", w_patch_dummy1},
-    {"_BinkOpen@8", w__BinkOpen_8}, {"_BinkClose@4", w__BinkClose_4},
+    {"_BinkOpen@8", pmw2_bink_open_8}, {"_BinkClose@4", pmw2_bink_close_4},
     {"_BinkSetSoundSystem@8", w__BinkSetSoundSystem_8}, {"_BinkOpenDirectSound@4", w__BinkOpenDirectSound_4},
-    {"_BinkSetVolume@12", w__BinkSetVolume_12}, {"_BinkWait@4", w__BinkWait_4},
-    {"_BinkDoFrame@4", w__BinkDoFrame_4}, {"_BinkNextFrame@4", w__BinkNextFrame_4},
-    {"_BinkCopyToBufferRect@44", w__BinkCopyToBufferRect_44},
+    {"_BinkSetVolume@12", pmw2_bink_set_volume_12}, {"_BinkWait@4", pmw2_bink_wait_4},
+    {"_BinkDoFrame@4", pmw2_bink_do_frame_4}, {"_BinkNextFrame@4", pmw2_bink_next_frame_4},
+    {"_BinkCopyToBufferRect@44", pmw2_bink_copy_to_buffer_rect_44},
 };
 const size_t host_port_pmw2_shim_count = sizeof host_port_pmw2_shims / sizeof host_port_pmw2_shims[0];
 

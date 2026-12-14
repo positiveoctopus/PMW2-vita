@@ -203,3 +203,41 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
 - `music/*.ogg` (168 MB, 81 file): Vorbis 44,1 kHz stereo. Da sostituire con un decoder nativo (budget audio < 1 ms).
 - `Bink/*.bik` (154 MB, 6 file): 640×480 a 29,97 fps, audio Bink 48 kHz. Piano: convertirli in H.264 + AAC
   durante la build, per la decodifica hardware della Vita (sceAvPlayer).
+
+## Build ottimizzato draw-submission / 60 FPS / DMR / CapUnlocker (solo verifica build, non ancora provato su Vita)
+- **Verificato in build (VitaSDK 2026.08.1-1, GCC 15.2.0, vitaGL r1539, `GPU_VERTICES=1`):**
+  - 10.143/10.143 funzioni tradotte, 62 blocchi guest ARM + 28 moduli runtime compilati, `pmw2.elf` collegato (`text` 14,0 MB, `bss` 12,0 MB).
+  - `pmw2.vpk` (7,5 MB, SHA-256 `c601fed3…5dd81`) supera `check_vpk.py` (0 errori, LiveArea PNG-8, `ATTRIBUTE2=12`) e `check_vpk_contents.py` (OK, 6 voci, nessun asset commerciale o modulo Sony incluso).
+  - `PMW2_flat.exe` (3,2 MB, SHA-256 `b1e2e486…a35f7`) spostato fuori dal VPK in `ux0:data/pmw2/PMW2_flat.exe` (con fallback automatico ad `app0:PMW2_flat.exe`).
+  - Modifiche applicate: split snapshot `RMaterialTex` (76 B), filtro stati D3D9 usati + guardie di uguaglianza, seriale trasformazioni in `early_visibility`, `MultiplyTransform` NEON, cache uniform GPU, fix collisione `float t` + precisioni shader SGX543MP4+, guardia chunk `0xC000` su `glDrawArrays`, audio NEON con timer `< 1 ms/frame`, framerate sbloccato fino a 60 FPS con V-Sync (+ toggle `cap_30fps`), XBAR a 166 MHz, `sceAppMgrGrowMemory` per DMR 381 MiB e sonda/pinning 4 core `CapUnlocker` (`no_pin_threads`).
+- **NON ancora verificato su PS Vita reale:** FPS in Forest 1A / Forest 2, carico per core, attivazione DMR 381 MiB e CapUnlocker 4° core, resa shader, fisica sopra i 30 FPS e costo audio reale.
+
+
+## Prova su Vita reale (Build 3) e correzione Build 4
+- **Verificato su PS Vita reale (`journal.txt`, Build 3):**
+  - Frequenze attive: CPU 444 MHz, Bus 222 MHz, GPU 166 MHz, XBAR 166 MHz.
+  - CapUnlocker attivo: 4° core (`0x80000`) disponibile; `audio_mix` su Core 3 a `0,38 ms/frame` medi (`peak 29257/32767`, sotto il budget `< 1 ms/frame`).
+  - GPU vertex lighting attivo: `1.468` disegni nativi/frame su GPU, `0` illuminati su CPU, frame 400 al `97,1%` non nero (`media 89,107,84`).
+  - Menu principale a `20,4–22,8 FPS` (`gioco 43,9 ms`, `renderer 21,5 ms`, `attesa GPU 0,3 ms`); schermate di avvio fino a `59,4 FPS`.
+  - DMR `sceAppMgrGrowMemory` non concesso (`0x8080201C`, attivo il fallback 365 MiB `ATTRIBUTE2=12`).
+- **Problema diagnosticato su Vita (blocco a `Shell - QUEST ...` e loop audio 1 s):**
+  - Il pinning rigido a singolo core (`Core 0 / Core 1 / Core 2`) bloccava i thread interni di vitaGL su Core 0 e schiacciava tutti i thread ausiliari (priorità 159) + `log_writer` (priorità 160, più bassa) su Core 2, impedendo il flush di `journal.txt` e affamando lo streaming Ogg.
+  - `sceLibcHeapSize` (4 MiB) + `sceUserMainThreadStackSize` (8 MiB) sprecavano 12 MiB di RAM principale all'avvio, lasciando ~9 MiB liberi al sistema prima della transizione a Quest.
+- **Build 4 (compilato e verificato nei gate, da riprovare su Vita reale):**
+  - Modalità `safe-4core` predefinita: `game_main`, `render_gl`, `watchdog` e thread del gioco liberi sui Core 0–2 (`0x70000`, come `HEAD`), `audio_mix` dedicato sul 4° core (`0x80000` via CapUnlocker), `log_writer` libero su `0x70000` a priorità `158` per non perdere mai il log. Pinning rigido opzionale solo tramite `ux0:data/pmw2/pin_threads`.
+  - Recuperati +12 MiB di RAM principale rimuovendo `sceLibcHeapSize`/`sceUserMainThreadStackSize` superflui; corretto il calcolo VMEM/RAM reale tramite `vglMemFree`.
+  - `pmw2.vpk` (`7.825.703` byte, SHA-256 `39201df8…8854`): `check_vpk.py` 0 errori, `check_vpk_contents.py` OK (6 voci).
+
+
+## Verificato su PS Vita reale — Build 4 (Forest 2 giocabile)
+- **Stabilità:** zero freeze, zero crash, zero loop audio su 2.839+ frame (`mmenu` → `Quest Select` → `World Map` → `Forest 2` ×2).
+- **Prestazioni reali:** Quest Select `36,4–37,7 FPS`, schermate transizione `57,3–60,4 FPS` (cap 60 FPS V-Sync confermato), World Map `18,8–23,9 FPS`, Forest 2 `14,5–21,3 FPS` (picchi `29,5 FPS`), frame 1800 al `92,5%` non nero, `100%` lighting vertici su GPU (`0` CPU), `renderer 18–37 ms`, attesa GPU `0,3 ms`.
+- **Audio & memoria:** `audio_mix` sul 4° core CapUnlocker (`0x80000`) sempre sotto `1 ms/frame` (`0,45–0,73 ms` in gioco, max `0,96 ms`); `peak_ram ~300/365 MiB` (`vgl_free main=55 MiB`), `peak_vmem ~34/112 MiB` (`vgl_free vram=78–83 MiB`).
+- **Colli di bottiglia confermati per la Fase 2:** caricamenti da `27–30 s` al 99,9% `[CPU-bound]` sui decoder texture DXT ricompilati (`0x00594805`, `0x00594B04`, `0x00589542`, `0x00589123`, con `ReadFile` a soli `24 ms`); gameplay Forest 2 `[CPU-bound: game code]` (`gioco 46–68 ms`, `attesa renderer 0,0 ms`).
+
+## Build 5 — Caricamenti veloci, 3D NEON globale, barra animata e filmati hardware (verificato su build/test differenziali, da provare su Vita reale)
+- **Schermata `LOADING...` animata con barra di attività reale:** usa il framebuffer già allocato (0 RAM extra); la barra dorata e i puntini si muovono solo mentre la CPU e il decoder texture avanzano davvero (e diventano rossi se l'attività si ferma per oltre 4 secondi).
+- **Fase 2A (Caricamenti veloci, `host_pmw2_fastload.c`):** 8 funzioni D3DX9 DXT (`0x00593481`..`0x00589542`) riscritte in C/NEON nativo e verificate al 100% in test differenziale contro le funzioni originali tradotte (65.536/65.536 bit-exact su `Decode565`, 2.000/2.000 bit-exact su `EncodeDXT1`, 11.000 blocchi DXT1/3/5 e 60 righe non allineate verificate).
+- **Fase 2B (Accelerazione FPS globale su tutti i livelli, `host_pmw2_fastmath.c`):** 3 funzioni 3D condivise da tutto il gioco (`0x005493B0` moltiplicazione matrici 4×4 NEON, `0x005495F0` trasformazione vertici 3D NEON, `0x0055F1A0` cache/espansione vertex buffer) verificate al 100% in test differenziale (20.000 casi matrici/vettori con aliasing + 200 casi bit-exact su tutti i 4 rami di `0x0055F1A0`).
+- **Filmati Bink hardware (`SceAvPlayer`, `host_pmw2_bink.c`):** riproduce i filmati convertiti in H.264+AAC da `ux0:data/pmw2/bink/<nome>.mp4` con decoder hardware Vita (memoria PHYCONT dedicata + audio su porta separata); se gli `.mp4` mancano o il modulo fallisce, salta subito il filmato in sicurezza come nella Build 4. Incluso script Windows `convert_bink_to_vita_mp4.bat`.
+- **Artefatto Build 5:** `pmw2.vpk` (`7836827` byte, SHA-256 `9e31666261cc6ec46b811598508bf58189c512a2741e252d4cab14a99b997543`), `check_vpk.py` 0 errori, `check_vpk_contents.py` OK (6 voci). **Prestazioni reali su PS Vita ancora da misurare con `journal.txt`.**

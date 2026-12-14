@@ -850,3 +850,70 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   `0x005661F0` includes material selection, buffer work and draw
   submission. It is an entry point for separating those costs in a
   longer capture around a confirmed bear view.
+
+## Draw-submission CPU optimization, unlocked <=60 FPS, DMR 381 MiB, CapUnlocker & clean VPK
+- **Owner-updated targets:** unlocked framerate hard-capped at 60 FPS via 60 Hz V-Sync (opt-in `ux0:data/pmw2/cap_30fps` for 30 FPS A/B testing), 444 MHz CPU / 222 MHz Bus / 166 MHz GPU / 166 MHz XBAR (XBAR raised from 111 -> 166 MHz), <=381 MiB RAM via GrapheneCt/DMR (`sceAppMgrGrowMemory`, fallback 365 MiB `ATTRIBUTE2=12`), <=112 MiB VMEM (CDRAM), and 4-core thread pinning via CapUnlocker (`0x80000` with read-back verification).
+- **Primary `[CPU-bound]` draw-submission changes:**
+  - `runtime/pmw2/host_d3d9.h` & `runtime/pmw2/host_d3d9.c`: added `D3D_DIRTY_MATERIAL = 8` and monotonic `g_d3d_transform_serial`; filtered `SetRenderState`/`SetTextureStageState`/`SetSamplerState` with exact used-index tables (`k_rs_used`, `k_tss_used`, `k_ss_used`); added equality guards on `set_matrix`, `dv_MultiplyTransform`, `dv_SetViewport`, `dv_SetMaterial`, `dv_SetLight`, `dv_LightEnable`, `dv_SetScissorRect`; accelerated `dv_MultiplyTransform` with ARM NEON.
+  - `runtime/pmw2/host_d3d9_gl.c`: split 76-byte `RMaterialTex` (`tex[2]`, `material[17]`) out of `RState` with `rec_material()`; replaced 192-byte `memcmp` in `early_visibility()` with `g_d3d_transform_serial`; tightened `ensure(need)` in `rec_draw()` to budget only dirty snapshots and non-borrowed buffers; added vitaGL `0xC000` (49,152) vertex chunking guard on `glDrawArrays`; registered `render_gl` on Core 1 and added periodic `pmw2_cpu_report()`.
+  - `runtime/pmw2/host_d3d9_gpu_shaders.h` & `runtime/pmw2/host_d3d9_gpu_vertices.c`: fixed vitaGL `float t` macro collision (`spotFactor`), set deliberate SGX543MP4+ shader precisions (`highp` geometry/UV/fog depth, `mediump` lighting/attenuation, `lowp` colors/texels/masks), and added `s_gpu_u` uniform shadow cache.
+- **Audio, frame pacing, memory, CPU placement & packaging:**
+  - `runtime/vita/host_audio_vita.c`: ARM NEON `peak_abs_s16`, `< 1.0 ms/frame` CPU cost measurement with `[CPU-bound]` tagging, pinned `audio_mix` to Core 3 (if CapUnlocker) else Core 2.
+  - `runtime/vita/host_gfx_vita.c`: unlocked <=60 FPS V-Sync (`vglWaitVblankStart(GL_TRUE)`) + `cap_30fps` toggle, periodic peak RAM/VMEM reporting (`sceKernelGetFreeMemorySize` + `vglMemFree(VGL_MEM_VRAM/VGL_MEM_RAM)`).
+  - `runtime/vita/cpu_placement.{h,c}`, `runtime/vita/host_vita_main.c`, `runtime/vita/host_os_vita.c`: DMR `sceAppMgrGrowMemory`, `_newlib_heap_size_user = 24 MiB`, `sceLibcHeapSize = 4 MiB`, `sceUserMainThreadStackSize = 8 MiB`, CapUnlocker probe + `no_pin_threads`/`pin_threads` toggles (`game_main` Core 0, `render_gl` Core 1, `log_writer` Core 2, `audio_mix` Core 3/2). `host_os_exe_file()` now loads `ux0:data/pmw2/PMW2_flat.exe` first with fallback to `app0:PMW2_flat.exe`.
+  - `runtime/vita/build_vita.sh` & `tools/vita_gates/`: added indexed PNG-8 LiveArea generation, `PMW2_BUNDLE_FLAT_EXE=0` default (clean VPK without commercial binaries), and automatic `check_vpk.py` + `check_vpk_contents.py`.
+- **Verification status (honest):**
+  - *Build-verified (VitaSDK `2026.08.1-1`, `arm-vita-eabi-gcc 15.2.0`, `vitaGL r1539`, `GPU_VERTICES=1`):* 10,143/10,143 functions translated, 62 guest `.o` + 28 runtime `.o` compiled cleanly, `pmw2.elf` linked (`text=14045124, data=7754, bss=11989188`), `pmw2.vpk` (7,825,481 B, SHA-256 `c601fed37e253c1732302d5b4f75c0307638536c8518156d64cf24cc6955dd81`) passed `check_vpk.py` (0 errors) and `check_vpk_contents.py` (OK, 6 entries). External `PMW2_flat.exe` SHA-256 `b1e2e48692e852bb952e604f9ad82942960add70dd5aa04242c2c27c0c0a35f7`.
+  - *NOT yet verified on real PS Vita hardware:* real FPS in Forest 1A / Forest 2, per-core CPU census, DMR 381 MiB activation, CapUnlocker Core 3 activation, shader rendering, physics stability above 30 FPS, and audio `< 1 ms/frame` timing.
+- **Next step after owner hardware test:** inspect `ux0:data/pmw2/journal.txt` + PNG/GIF captures, then target Phase 2 native C/NEON overrides (`overrides.txt`) for `0x005661F0`, `0x0055DBC0`/`0x0055D540`, articulated skinning, loader hotspots, and `SceAvPlayer` H.264/AAC for `Bink/*.bik`.
+
+### Audio 1-second loop fix (owner hardware test)
+- **Symptom on real Vita:** background music got stuck looping 1 second at a time.
+- **Root cause (`[CPU-bound: improper multithreading / thread starvation]`):** pinning `main()` to Core 0 (`PMW2_CORE_USER0`) caused `pthread_create()` on Vita to inherit Core 0 into `big_thread` AND into all guest child threads (`CreateThread` Ogg music streamer + `timer_service`), starving the Ogg music streaming thread behind the unlocked 100%-busy `game_main` loop on Core 0.
+- **Fix:** stopped pinning `main()`; pinned `big_body()` (`game_main`) directly to Core 0 (`0x10000`); added `pmw2_cpu_uninherit_worker()` in `thread_body()` to move guest/helper pthreads off Core 0 onto Core 2 (`0x40000`, or `0x70000` with `no_pin_threads`), leaving `render_gl` on Core 1 and `audio_mix` on Core 3 (CapUnlocker) / Core 2.
+
+
+### Hardware journal diagnosis & Build 4 (safe 4-core + +12 MiB RAM)
+- **Hardware verified on real PS Vita (`journal.txt`, Build 3):**
+  - Clocks active: `CPU=444 MHz Bus=222 MHz GPU=166 MHz XBAR=166 MHz`.
+  - CapUnlocker active: `core3(CapUnlocker)=available(0x80000)`; `audio_mix` ran on Core 3 at `avg=0.38 ms/frame`, `peak=29257/32767` (well within `< 1.0 ms/frame`).
+  - GPU vertex lighting active: `1468` native draws/frame on GPU, `0` CPU lit draws, menu frame 400 `97.1% non-black, avg 89,107,84`.
+  - Main menu: `20.4–22.8 FPS` (`game 43.9 ms`, `renderer 21.5 ms`, `GPU wait 0.3 ms`); boot/loading frames reached `59.4 FPS` (unlocked `<= 60 FPS` confirmed).
+  - DMR `sceAppMgrGrowMemory` returned `0x8080201C` (365 MiB `ATTRIBUTE2=12` fallback active).
+- **Failure diagnosed from Build 3 hardware test (`Shell - QUEST ...` earlier freeze, 1s audio loop):**
+  - `[CPU-bound: thread pinning & priority inversion]` Hard-pinning `game_main` to Core 0 (`0x10000`) trapped vitaGL helper threads on Core 0, and cramming all guest/helper pthreads (priority 159) + `log_writer` (priority 160, strictly lower!) onto Core 2 (`0x40000`) starved `log_writer` (journal stopped flushing right at `Shell - QUEST ...` with no `[veille]`/`[audio-ok]` lines) and guest workers.
+  - `[RAM-bound: 12 MiB wasted at boot]` `sceLibcHeapSize = 4 MiB` + `sceUserMainThreadStackSize = 8 MiB` in `host_vita_main.c` wasted 12 MiB of main RAM (`main()` spawns `big_thread` separately), leaving only ~9 MiB OS `size_user` free before transitioning to Quest.
+  - False-alarm VMEM warning: `sample_memory_peaks()` checked raw `info.size_cdram` (always 0 once vitaGL claims CDRAM) instead of `vglMemFree(VGL_MEM_VRAM)` (82 MiB actually free).
+- **Build 4 fixes (build-verified, awaiting real Vita re-test):**
+  - `runtime/vita/cpu_placement.c`: default `safe-4core` mode leaves `game_main`, `render_gl`, `watchdog`, and guest/helper threads unpinned (`0x70000`, matching upstream `HEAD` which completed Forest 1A) while keeping `audio_mix` on Core 3 (`0x80000`) when CapUnlocker is present. Strict single-core pinning is now opt-in only (`ux0:data/pmw2/pin_threads`). `log_writer` stays unpinned (`0x70000`) and bumped to priority `158` so `journal.txt` always flushes even under 100% CPU load.
+  - `runtime/vita/host_vita_main.c` & `runtime/vita/build_vita.sh`: removed `sceLibcHeapSize` and `sceUserMainThreadStackSize` (reclaiming +12 MiB main RAM) and dropped unused `-lSceVshBridge_stub`.
+  - `runtime/vita/host_gfx_vita.c`: fixed `sample_memory_peaks()` to measure real free VRAM via `vglMemFree(VGL_MEM_VRAM)` and warn accurately on low OS user RAM or real VRAM.
+  - Build 4 `pmw2.vpk`: `7,825,703` bytes, SHA-256 `39201df8f9a2901d38d300b5a104676b5a9c015655dfb8715bf3434401b18854`, passes `check_vpk.py` (0 errors) and `check_vpk_contents.py` (OK, 6 entries).
+
+
+### Build 4 real-hardware verification (PS Vita journal)
+- **Verified on real PS Vita hardware (`journal_a54f60b0.txt`, Build 4 `18:21:24`):**
+  - **Stability:** 0 freezes, 0 crashes, 0 audio loops across 2,839+ frames and 5 scene transitions (`mmenu` -> `loadscrn` -> `map` -> `forest2` -> `forest2` reload). Guest Ogg streamer `0x006214C7` stayed healthy (`Sleep(60)` on `0x70000`).
+  - **Clocks & 4-core:** `CPU=444 MHz Bus=222 MHz GPU=166 MHz XBAR=166 MHz`; `audio_mix` on Core 3 (`0x80000`) at `0.08–0.96 ms/frame` avg (always `< 1.0 ms/frame`, typical gameplay `0.45–0.73 ms/frame`); `game_main` & `render_gl` balanced on `0x70000`.
+  - **Memory:** boot `free_user=310 MiB` (+8 MiB OS headroom), `peak_ram~300/365 MiB` (`vgl_free main=55 MiB`), `peak_vmem~34/112 MiB` (`vgl_free vram=78–83 MiB`, 0 VMEM warnings).
+  - **FPS & rendering:** Quest Select `36.4–37.7 FPS`, transitions `57.3–60.4 FPS` (unlocked `<= 60 FPS` V-Sync verified), World Map `18.8–23.9 FPS`, Forest 2 `14.5–21.3 FPS` (peaks `29.5 FPS`), frame 1800 `92.5% non-black, avg 68,80,45`, 100% GPU vertex lighting (`0` CPU lit draws).
+  - **Exact Phase 2 bottlenecks confirmed from hardware journal:**
+    1. **Loading (`27.0 s` map, `30.3 s` Forest 2):** `[CPU-bound]` 99.9% (`ReadFile` is only `24.4 ms` of `30,353 ms`). Watchdog traces are dominated by recompiled DXT/texture decoders (`0x00594805`, `0x00594B04`, `0x00589542`, `0x00589123`).
+    2. **Forest 2 gameplay FPS (`15–21 FPS`):** `[CPU-bound: game code]` (`game 46–68 ms`, `waiting for renderer 0.0 ms`, `renderer 18–37 ms`, `GPU wait 0.3 ms`). Draw submission is only `~5–6 ms/frame`; remaining `~50–55 ms` is recompiled game code.
+
+### Build 5 — Fast Loading + Global 3D NEON Math + Animated Loading Bar + Hardware Bink Video (build & differential-verified, awaiting Vita hardware test)
+- **Animated `LOADING...` screen with real-activity progress bar** (`runtime/vita/host_gfx_vita.c`, `runtime/pmw2/host_d3d9_gl.c`, `runtime/pmw2/host_d3d9_gl.h`):
+  - Reuses the existing 2 MiB loading framebuffer (0 extra RAM).
+  - Driven by real guest CPU & DXT loading activity (`g_icall_count + g_host_load_activity` sampled every 90 ms): sweeping golden bar + animated `LOADING...` dots move ONLY while loading progresses, and turn red/paused if activity stalls > 4 s so the user can tell live loading from a real freeze.
+- **Phase 2A — Native C/NEON D3DX9 DXT Texture Loading Overrides** (`runtime/pmw2/host_pmw2_fastload.c`, 8 functions in `runtime/pmw2/overrides.txt`):
+  - `0x00593481` (`Decode565`), `0x00594805` (`DecodeDXT1`), `0x00594945` (`DecodeDXT3`), `0x005949C8` (`DecodeDXT5`), `0x00593A0D` (`OptimizeRGB`), `0x00593F84` (`EncodeDXT1Color`), `0x00594B04` (`EncodeDXT1`), `0x00589542` (`CD3DXCodec_DXT::DecodeRow`).
+  - **Differential verification vs `*_guest()`:** 100% PASS (`Decode565` 65,536/65,536 bit-exact; `DecodeDXT1/3/5` 11,000 blocks `max_diff <= 1.19e-7`; `OptimizeRGB` 2,000 blocks 0 mismatches; `EncodeDXT1` 2,000/2,000 bit-exact; `DecodeRow` 60 unaligned rows across DXT1/3/5 matched).
+- **Phase 2B — Global 3D Engine / Gameplay NEON Math Overrides** (`runtime/pmw2/host_pmw2_fastmath.c`, 3 functions in `runtime/pmw2/overrides.txt`):
+  - `0x005493B0` (4x4 NEON matrix multiply, aliasing-safe), `0x005495F0` (3D point x 4x4 NEON transform, aliasing-safe), `0x0055F1A0` (vertex-buffer cache check + native triangle expansion, shared across all levels).
+  - **Differential verification vs `*_guest()`:** 100% PASS (`0x005493B0` 10,000/10,000 `max_rel_err=2.22e-7`; `0x005495F0` 10,000/10,000 `max_rel_err=2.02e-7`; `0x0055F1A0` 200/200 bit-exact across all 4 branches and sub-call log).
+- **Hardware Bink Movie Playback via `SceAvPlayer`** (`runtime/pmw2/host_pmw2_bink.c`, `runtime/pmw2/host_pmw2.c`, linked with `-lSceAvPlayer_stub_weak -lSceSysmodule_stub`):
+  - Lazily loads `SCE_SYSMODULE_AVPLAYER` only when a matching converted `.mp4` exists in `ux0:data/pmw2/bink/<stem>.mp4` (case-insensitive `bink/`/`Bink/` lookup).
+  - Allocates video frame buffers from Vita's dedicated PHYCONT pool (26 MiB, unused by vitaGL) with CDRAM fallback and tracked `SceUID` cleanup; dedicated audio pump thread on `0x70000` (safe with & without CapUnlocker) outputting to `SCE_AUDIO_OUT_PORT_TYPE_MAIN`.
+  - **100% safe fallback:** when `.mp4` is missing or `SceAvPlayer` fails, `_BinkOpen@8` immediately returns `0` (identical to Build 4).
+  - Unit-tested NV12->BGRA/RGBA/RGB565/24bpp converter + stem extractor (100% pass). Includes Windows `ffmpeg` conversion script `convert_bink_to_vita_mp4.bat`.
+- **Build 5 artifact:** `pmw2.vpk` (`7836827` bytes, SHA-256 `9e31666261cc6ec46b811598508bf58189c512a2741e252d4cab14a99b997543`), passes `check_vpk.py` (0 errors) and `check_vpk_contents.py` (OK, 6 entries). **NOT yet measured on real PS Vita hardware.**
