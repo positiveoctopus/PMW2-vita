@@ -55,5 +55,5 @@ Il tempo misurato dice quanto costano queste funzioni, non quanti FPS farà il g
 | `tools/arm_build.py` | Compila il C del gioco per ARM, Vita e MIPS |
 | `tools/difftest.py`, `difftest_rt.*` | Il confronto |
 | `tools/check_relocs.py` | Controlla il caricamento a un altro indirizzo |
-| `tools/check_vpk.py`, `vita/sce_sys/` | Da [vita-port-skill](https://github.com/yannis100/vita-port-skill), licenza MIT, © 2026 yannis100 |
+| `tools/check_vpk.py`, `vita/sce_sys/` | Da [vita-port-skill](https://github.com/yannis100/vita-port-skill), licenza MIT (`LICENSE.vita-port-skill`) |
 | `vita/` | L'app di prova |
