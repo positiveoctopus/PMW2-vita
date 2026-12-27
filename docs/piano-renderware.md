@@ -7,8 +7,11 @@ Stato: proposta, nessun codice scritto. Verifiche del 27 dicembre 2026.
 - **Obiettivo:** una base riusabile che, dato l'eseguibile PC di un gioco RenderWare 3.x e un pacchetto specifico del gioco, produca un VPK per Vita.
 - **Non obiettivo:** un convertitore automatico. Ogni gioco avrà firme, patch, controlli e prove proprie.
 - **Scelta principale:** il gioco e RenderWare vengono ricompilati insieme, poi si sostituiscono con codice ARM nativo solo le funzioni RenderWare che pesano di più. Le strutture in memoria restano quelle originali.
-- **Gioco pilota:** *Tony Hawk's Pro Skater 3* (PC, 2002), al posto di Pac-Man World 2. Motivi nella Fase 2.
-- **Primo passo:** uno scanner che dica se un `.exe` usa RenderWare, in quale versione e quante funzioni si riconoscono. Decide se il resto del piano ha senso.
+- **Due percorsi**, scelti fra i candidati dell'utente (Cold Fear, Obscure, Rayman 2 Revolution):
+  - **A – Rayman 2 Revolution:** port nativo dal codice decompilato. È la via più rapida a un gioco che funziona, ma non passa dalla ricompilazione.
+  - **B – Obscure:** gioco pilota della base riusabile descritta in questo documento.
+- **Ordine:** prima A, poi B.
+- **Primo passo del percorso B:** uno scanner che dica se un `.exe` usa RenderWare, in quale versione e quante funzioni si riconoscono. Decide se il resto del piano ha senso.
 
 ## Cosa è stato verificato
 
@@ -17,7 +20,7 @@ Stato: proposta, nessun codice scritto. Verifiche del 27 dicembre 2026.
 | Molti binari RenderWare contengono stringhe come `@@(#)$Id: //RenderWare/RW36Active/...` | `tools/func_id/rw_identifier.py` di xboxrecomp | Versione e moduli si trovano senza simboli, se le stringhe ci sono |
 | xboxrecomp (MIT, con parti LGPL) classifica già le funzioni RenderWare per modulo | come sopra | Lo scanner parte da lì, non da zero |
 | Le firme a byte valgono solo fra versioni uguali: con versioni diverse ha trovato 1 funzione su 908 | `tools/symbols/rw_port.py` | Serve un database di firme per versione |
-| Esistono firme IDA pubbliche per RenderWare, ma solo 3.6.0.3 / VC7 / D3D9, senza licenza dichiarata | [renderware3-flirt](https://github.com/ifarbod/renderware3-flirt) | Non coprono il pilota (3.1 / D3D8); origine da chiarire prima di usarle |
+| Esistono firme IDA pubbliche per RenderWare, ma solo 3.6.0.3 / VC7 / D3D9, senza licenza dichiarata | [renderware3-flirt](https://github.com/ifarbod/renderware3-flirt) | Utili solo se il pilota usa la stessa versione; origine da chiarire prima di usarle |
 | La ricompilazione PC x86 + D3D8 → Vita è già riuscita: Silent Hill 3 dichiara 30 FPS stabili | [matfsouza/sh3vita](https://github.com/matfsouza/sh3vita), GPL-3.0 | Il livello L0 è realistico, anche su un gioco pesante |
 | librw (MIT) non supporta i livelli BSP, e `World::render` è commentato come "very wrong" | README e `src/world.cpp` | Non può sostituire tutto RenderWare |
 | Alcune strutture di librw differiscono dall'originale: `Texture` ha un campo che "actually not in RW", `Raster` usa interi con la nota "use bytes" | `src/rwobjects.h` | Scambiare gli oggetti fra gioco e librw non è sicuro |
@@ -26,9 +29,53 @@ Stato: proposta, nessun codice scritto. Verifiche del 27 dicembre 2026.
 
 ### Non ancora verificato
 
-- **`Skate3.exe` contiene le stringhe `$Id` di RenderWare?** Serve l'eseguibile. La versione 3.1 è nota dai file dati, non dal codice.
+- **`Obscure.exe` contiene le stringhe `$Id` di RenderWare?** Serve l'eseguibile. L'uso di RenderWare risulta da Wikipedia e non è stato controllato sui file; la versione è ignota.
 - **Come il port attuale gestisce la memoria del gioco.** Qui il repo contiene solo il README: mancano `tools/`, `STATUS.md` e il codice.
 - **Quanto tempo di CPU passa davvero dentro RenderWare.** Senza questa misura il guadagno è un'ipotesi.
+
+## Confronto dei candidati
+
+| | Rayman 2 Revolution | Obscure | Cold Fear |
+|---|---|---|---|
+| Piattaforma di partenza | Solo PS2 | PC (Steam) | PC (GOG, Steam) o Xbox |
+| RenderWare | Sì, 3.04 secondo l'autore della decompilazione | Sì, versione ignota | Sì, versione ignota |
+| Codice disponibile | [Decompilazione](https://github.com/got4n/rayman-revolution-decomp) dichiarata al 100% e [port PC](https://github.com/got4n/rayman2-revolution-pc) completo | Solo [formati dei file](https://github.com/Al-Hydra/HydraVision-Obscure-010-Editor-Templates) | [Port Switch](https://github.com/gerisson1996/COLD-FEAR-NX-PORT) da Xbox |
+| Peso | Basso: nato per 32 MB di RAM e 30 FPS | Medio: Pentium III 1 GHz, 256 MB | Alto: su Switch scende a 23-26 FPS nelle aree pesanti |
+| Protezione | Non rilevante | StarForce nella copia su disco; nessuna indicata per Steam | SafeDisc su disco; GOG senza DRM |
+| Port Vita trovati | Nessuno | Nessuno | Nessuno |
+| Esito | **Percorso A** | **Percorso B** | Rinviato |
+
+Cold Fear è rinviato per le prestazioni: la CPU della Switch è molto più veloce di quella della Vita e il gioco non regge sempre i 30 FPS nemmeno lì.
+
+## Percorso A: Rayman 2 Revolution
+
+Il port PC compila il codice C del gioco e sostituisce in blocco il driver grafico che chiamava RenderWare. Non serve quindi ricreare RenderWare.
+
+| Parte del port PC | Dimensione | Lavoro per Vita |
+|---|---|---|
+| `decomp/`, codice del gioco | circa 110.000 righe | Ricompilare per ARM |
+| `gli/render_vk.c`, Vulkan | circa 1.900 righe | Riscrivere con vitaGL o GXM |
+| Resto di `gli/`, scena e materiali | circa 7.100 righe | In gran parte riusabile, poi ottimizzare |
+| `host/`, finestre, input, menu, memoria | circa 11.900 righe | Sostituire le parti PC con quelle Vita |
+| `ubisound/`, driver audio | circa 11.000 righe | Ricompilare, uscita su `sceAudioOut` |
+| Filmati con FFmpeg | piccola | Convertire in MP4 e usare `sceAvPlayer` |
+
+**Punto tecnico più delicato: gli indirizzi.** I dati del gioco contengono puntatori a 32 bit con gli indirizzi della PS2. Il port PC li tratta come distanze da una base, con passaggi propri su LLVM (`base32.py`, `irfix.py`). La Vita è a 32 bit, quindi le strutture mantengono la dimensione giusta, ma quegli indirizzi non saranno liberi: la stessa tecnica va adattata ad ARM. I passaggi sono scritti per macchine a 64 bit.
+
+**Licenza.** Nessuno dei due repository dichiara una licenza. Prima di pubblicare un port derivato serve il permesso dell'autore. Il suo README è critico verso l'uso dell'IA: va detto apertamente come si lavora.
+
+### Fasi
+
+1. **A1 – Port PC su Linux.** Compilarlo e avviarlo con la copia dell'utente. *Decisione:* se non parte, il percorso si ferma.
+2. **A2 – Prova ARM.** Un livello di memoria e una decina di file del gioco compilati per Vita, con test sugli indirizzi. *Decisione:* se la tecnica non regge, si valuta la correzione dei puntatori al caricamento.
+3. **A3 – Avvio su Vita senza grafica.** Caricamento dei dati e ciclo di gioco, con diario su file.
+4. **A4 – Grafica.** Menu, poi primo livello, con shader precompilati.
+5. **A5 – Audio, comandi, salvataggi, filmati.**
+6. **A6 – Prestazioni.** Obiettivo: 30 FPS stabili, come su PS2, a 444 MHz. Da misurare su console: oggi non c'è alcun dato.
+
+## Percorso B: base RenderWare
+
+Tutto ciò che segue riguarda questo percorso.
 
 ## Architettura
 
@@ -97,36 +144,17 @@ Limite: un gioco senza stringhe `$Id` può comunque usare RenderWare. In quel ca
 
 **Fatto quando:** dà il risultato giusto su almeno 3 giochi RenderWare noti e 3 che non lo usano.
 
-### Fase 2 – Gioco pilota: Tony Hawk's Pro Skater 3 (PC)
+### Fase 2 – Gioco pilota: Obscure (PC)
 
-Perché questo gioco:
+- **Versione di riferimento:** quella Steam, se in possesso dell'utente. La copia su disco usa StarForce ed è esclusa.
+- **Tecnica già provata:** Silent Hill 3 per PC, dello stesso genere e periodo, gira già su Vita per ricompilazione.
+- **Punti delicati:** memoria (256 MB richiesti su PC), effetti di luce, nessuna mappa pubblica delle funzioni.
 
-- **Motore confermato:** i dati PC sono flussi RenderWare 3.1 (`.bsp`, `.dff`, `.tdx`) e le texture sono native D3D8.
-- **Leggero:** le fonti sui requisiti non concordano, ma indicano circa un Pentium II/III e 32-64 MB di RAM.
-- **Eseguibile piccolo:** 1.908.736 byte, contro i 3.338.240 di `sh3.exe`, già portato su Vita con la stessa tecnica.
-- **Codice già in parte mappato:** [partymod-thps3](https://github.com/PARTYMANX/partymod-thps3) (MIT) usa oltre 200 indirizzi della versione 1.01, comprese alcune funzioni RenderWare. [thug2-thps3-level-converter](https://github.com/CanuckAussieKev/thug2-thps3-level-converter) documenta i formati e altri indirizzi.
-- **Nessun port Vita trovato** al 27 dicembre 2026, cercando su GitHub e sul web.
+Riserva: *Tony Hawk's Pro Skater 3* (PC). È più leggero e meglio documentato: dati RenderWare 3.1 e oltre 200 indirizzi noti grazie a [PARTYMOD](https://github.com/PARTYMANX/partymod-thps3).
 
-Versione di riferimento: `Skate3.exe` inglese (USA) con patch 1.01. L'SHA-256 va preso dalla copia dell'utente.
+Scartati perché già su Vita: [Worms 3D](https://github.com/Rinnegatamante/worms-3d-vita), [SpongeBob: Battle for Bikini Bottom](https://github.com/Rinnegatamante/bfbb-vita), Tony Hawk's Underground 1 e 2.
 
-Punti delicati:
-
-- Neversoft ha aggiunto dati e funzioni propri ai settori del livello. Le sostituzioni native L2 del mondo saranno in parte specifiche di questo gioco.
-- Le texture sono tutte a 32 bit con un solo livello di dettaglio. Vanno compresse e dotate di mipmap in una preparazione su PC.
-- Il gioco richiede il disco. La protezione esatta dell'eseguibile va controllata con lo scanner; se è cifrato il pilota si ferma.
-- I filmati vanno convertiti, l'online resta escluso.
-
-Alternative scartate:
-
-| Gioco | Motivo |
-|---|---|
-| Worms 3D | [Port Vita](https://github.com/Rinnegatamante/worms-3d-vita) già pubblicato |
-| SpongeBob: Battle for Bikini Bottom | [Port Vita](https://github.com/Rinnegatamante/bfbb-vita) già pubblicato |
-| Tony Hawk's Underground 1 e 2 | Port Vita già esistenti |
-| Sonic Heroes | Riserva. Molto documentato e un [progetto Vita](https://github.com/ThanicMeme-maker/Heroes-Vita) è solo uno scheletro, ma è più pesante e la comunità lavora soprattutto sulla versione GameCube |
-| Pac-Man World 2 | RenderWare non confermato. Il suo port continua a parte |
-
-**Decisione:** se lo scanner non riconosce il motore in `Skate3.exe`, o l'eseguibile è cifrato, si passa a Sonic Heroes.
+**Decisione:** se lo scanner non riconosce il motore in Obscure, o l'eseguibile è cifrato, si passa alla riserva.
 
 ### Fase 3 – Pilota a L0
 - Prima su Linux a 32 bit, poi su Vita.
@@ -174,10 +202,10 @@ Un titolo con la **stessa versione** di RenderWare. È la vera prova che la base
 
 ## Prossimi passi
 
-1. Scrivere lo scanner (Fase 1). Non richiede il codice mancante e si prova con PE sintetici.
-2. Eseguirlo su `Skate3.exe` 1.01 dalla copia dell'utente.
-3. Se è *candidato*, avviare la ricompilazione su Linux (Fase 3).
-4. Caricare il codice del port di Pac-Man World 2 (Fase 0), utile come base per `recomp/` e `runtime/`.
+1. Compilare il port PC di Rayman 2 Revolution su Linux (A1). La compilazione non richiede il gioco; l'avvio sì.
+2. Fare la prova ARM sugli indirizzi (A2).
+3. Chiedere all'autore il permesso per un port Vita.
+4. Solo dopo, scrivere lo scanner e provarlo su Obscure (percorso B).
 
 ## Fonti
 
