@@ -292,7 +292,7 @@ index 87f3677..9d7fada 100644
                  break;  /* rest of the table is empty */
              }
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index e79d0ce..ce182e6 100644
+index e79d0ce..0ce1d0b 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -118,6 +118,9 @@ static uint32_t dma_resolve(uint32_t offset)
@@ -350,7 +350,50 @@ index e79d0ce..ce182e6 100644
  
      if (s_gpu.inline_active || !a->offset || !guest_span_ok(at, attr_elem_bytes(a))
          || !guest_span_ok(last, attr_elem_bytes(a))
-@@ -3793,7 +3796,7 @@ static void draw_primitive(void)
+@@ -3516,12 +3519,34 @@ static void raster_batch_program(void)
+         backend_flush(!s_xf_no_tex);
+ }
+ 
++/* RECOMP_DRAW_EVERY=<n>: draw one frame in n and only execute the others, so
++ * that a title which counts time in frames gets through its intro at more than
++ * the software rasteriser's speed. RECOMP_FB_DUMP then writes the drawn ones. */
++static int s_draw_skip;
++
++static void draw_every_flip(void)
++{
++    static int every = -1;
++
++    if (every < 0) {
++        const char *e = getenv("RECOMP_DRAW_EVERY");
++        every = e ? atoi(e) : 0;
++    }
++    if (every < 2)
++        return;
++    if (!s_draw_skip)
++        dump_surface_bmp();
++    s_draw_skip = s_gpu.flips % (uint32_t)every != 0;
++}
++
+ static void raster_batch(void)
+ {
+     uint32_t i;
+     uint32_t before = s_gpu.tris_drawn;
+     int textured = 0;
+ 
++    if (s_draw_skip)
++        return;
+     if (s_gpu.idx_count < 3)
+         return;
+     if (batch_uses_program() || batch_is_ffp()) {
+@@ -3647,6 +3672,7 @@ static void frame_trace_flip(void)
+             return;
+         fclose(f);
+         s_ftrace = 2;
++        s_draw_skip = 0;
+         fprintf(stderr, "[FTRACE] frame begins (flip %u)\n", s_gpu.flips);
+     }
+ }
+@@ -3793,7 +3819,7 @@ static void draw_primitive(void)
                      if (!at->offset || !at->size)
                          continue;
                      for (k = 0; k < 64; k++)
@@ -359,7 +402,7 @@ index e79d0ce..ce182e6 100644
                      fprintf(stderr, "  [GPU]   attr%-2u off 0x%08X type %u"
                                      " size %u stride %-3u  %u/64 bytes set\n",
                              a, at->offset, at->type, at->size, at->stride, nz);
-@@ -3807,7 +3810,7 @@ static void draw_primitive(void)
+@@ -3807,7 +3833,7 @@ static void draw_primitive(void)
                  uint32_t k;
                  fprintf(stderr, "  [GPU]   bytes @0x%08X:", s_gpu.attr[0].offset);
                  for (k = 0; k < 32; k++)
@@ -368,7 +411,7 @@ index e79d0ce..ce182e6 100644
                  fprintf(stderr, "\n");
                  fprintf(stderr, "  [GPU]   indices:");
                  for (k = 0; k < s_gpu.idx_count && k < 8; k++)
-@@ -4208,7 +4211,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4208,7 +4234,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
       * held 0xFF000000 at times, which put the write outside guest memory). */
      if (subch == 0 && method == 0x1D70 && s_sem_va) {
          uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
@@ -377,6 +420,14 @@ index e79d0ce..ce182e6 100644
          return;
      }
      if (!inited) {
+@@ -4516,6 +4542,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+                          ? (s_gpu.flip_write + 1) % s_gpu.flip_modulo
+                          : s_gpu.flip_write + 1;
+         s_gpu.flips++;
++        draw_every_flip();
+         frame_trace_flip();
+         /* Every swap comes through here; FLIP_STALL only follows when the
+          * title waits for it, and a title in a hurry stops sending it. */
 diff --git a/src/kernel/nv2a_pb_scan.c b/src/kernel/nv2a_pb_scan.c
 index 19c7cbd..aa6acbf 100644
 --- a/src/kernel/nv2a_pb_scan.c

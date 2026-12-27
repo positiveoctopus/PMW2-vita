@@ -32,6 +32,7 @@ Per la traduzione basta `default.xbe`; per avviare il gioco servono tutti i file
 - `patches/xboxrecomp.patch`: finestra di memoria compatta (`XBOX_COMPACT_WINDOW`), sotto.
 - `translate.sh`: da `default.xbe` al C, in `work/spyro/gen` (codice del gioco: mai nel repository).
 - `build_linux.sh`, `host/`: programma di prova Linux. `mmio_calls.py`: registri dei dispositivi.
+- `letture.py`: quali file del gioco ha letto l'ultima prova.
 - `ritaglio.py`: script Windows che ritaglia dagli archivi solo menu e primo livello, e ricostruzione qui.
 - `estrai_xbe.py`: estrazione dal disco. Prova: `python3 -I tests/spyro/test_estrai_xbe.py`.
 - `../tests/xbox/`: un piccolo programma Xbox nostro (`make_xbe.sh`), per collaudare la catena senza dati di nessuno.
@@ -53,12 +54,16 @@ che intercettando errori di pagina.
 ## Verificato e non verificato (2026-12-27)
 - `default.xbe` europeo: tradotte 14.023 funzioni su 14.023, 1,5 milioni di righe di C (circa 15 minuti). Compila su Linux a 32 bit.
 - **Spyro si avvia su Linux** con la finestra di memoria compatta: crea i salvataggi, inizializza USB, Direct3D e DirectSound,
-  pulisce lo schermo, avvia il secondo thread ed entra nel ciclo principale. Lì cerca `Filelist.bin`, che non abbiamo, e si
-  ferma apposta (`sub_00022EE0`, ciclo infinito). Nessuna immagine ancora vista.
+  pulisce lo schermo, avvia il secondo thread ed entra nel ciclo principale. Con i dati ritagliati
+  arriva alla scena del titolo (27/12/2026): personaggi, farfalle e cornice si vedono; sfondo e scritte no, perché mancava la
+  seconda parte dei file `.edb` (sta dopo la misura dichiarata dall'indice, fino al file seguente: `ritaglia_spyro2.ps1`).
+  I filmati `.xmv` assenti vengono saltati. La lingua è l'italiano (`RECOMP_LANGUAGE=6`).
+- Il disegnatore software fa ~1,5 fotogrammi al secondo: `RECOMP_DRAW_EVERY=30` ne disegna uno ogni 30 e fa correre il resto
+  (senza disegno il titolo va a ~29 e il ciclo principale aspetta il tempo). `RECOMP_FB_DUMP=<prefisso>` scrive le immagini.
 - Memoria all'avvio: 50,9 MB contigui (un blocco da 37) più circa 1 MB di heap. Con `RECOMP_HEAP_MB=2` entra nei 64 MB,
   con meno di 3 MB liberi: da ricontrollare in gioco.
 - `tests/xbox/run.sh` (circa 10 secondi): il nostro programma Xbox gira a 64 e 32 bit con i risultati attesi.
-- **Non verificato**: menu, livelli, audio, qualunque cosa sulla Vita, prestazioni.
+- **Non verificato**: uso del menu, livelli, audio, qualunque cosa sulla Vita, prestazioni.
 
 Comandi: `spyro/fetch.sh`, `spyro/translate.sh`, `spyro/build_spyro_linux.sh`, `spyro/run_linux.sh 30`;
 `spyro/where_linux.sh` dice dove è fermo il gioco.

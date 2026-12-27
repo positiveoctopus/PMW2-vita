@@ -133,6 +133,7 @@ int main(int argc, char **argv)
     setenv("RECOMP_TITLE_KEVENTS", "1", 0);  /* its D3D builds its own events */
     setenv("RECOMP_HEAP_MB", "2", 0);      /* Spyro asks for 45 of the 64 MB as contiguous memory, one block of 37 */
     setenv("RECOMP_POKE", "0xFE85A018:0xCCCCCC", 0);
+    setenv("RECOMP_LANGUAGE", "6", 0);     /* Italian */
     sa.sa_sigaction = on_fault; sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL);
 

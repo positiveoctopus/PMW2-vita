@@ -20,7 +20,7 @@ if [ -n "$(find "$R/src" "$R/templates/runtime" spyro/host "$GEN" spyro/build_li
 fi
 touch "$OUT/obj/.new"
 for c in $SRC; do o="$OUT/obj/$(basename "$c" .c).o"; [ -f "$o" ] && [ ! "$c" -nt "$o" ] || echo "$c"; done |
-  xargs -r -P "$(nproc)" -I{} sh -c "gcc $M $F $I -c {} -o '$OUT/obj/'\$(basename {} .c).o"
+  xargs -r -P "$(nproc)" -I{} sh -c "case {} in */nv2a_*) O=-O3;; *) O=;; esac; gcc $M $F \$O $I -c {} -o '$OUT/obj/'\$(basename {} .c).o"
 mv "$OUT/obj/.new" "$OUT/obj/.stamp"
 gcc $M -rdynamic -o "$OUT/game" "$OUT"/obj/*.o -lpthread -lm
 echo "pronto: $OUT/game"
