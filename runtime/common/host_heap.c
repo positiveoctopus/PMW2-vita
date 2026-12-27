@@ -5,7 +5,9 @@
  *                          [taille demandée][signature]
  *   puis les données. Un bloc libre range dans ses données ses liens de liste
  *   (suivant, précédent).
- * Les blocs libres sont rangés par puissance de 2 de leur taille ; à la libération,
+ * Les blocs libres sont rangés par classe de taille (puissance de 2 découpée en 16), avec une
+ * carte de bits des classes occupées : une recherche ne parcourt jamais une longue liste, chaque
+ * maillon étant une lecture hors cache sur la Vita. À la libération,
  * un bloc est fusionné avec ses voisins libres, et rendu à la réserve s'il touche
  * la fin du tas. Plusieurs threads du jeu allouent en même temps : un verrou
  * protège l'ensemble. */
@@ -21,7 +23,10 @@ static HostLock *s_lock;
 #define HDR       16u
 #define MIN_BLOCK 32u
 #define MAGIC     0xB10CB10Cu
-#define NBINS     32
+#define SUB_LOG   4
+#define SUBS      (1u << SUB_LOG)
+#define NBINS     (32u * SUBS)
+#define NEAR_TRIES 8u              /* blocs examinés dans la classe même de la taille demandée */
 
 #define B_SIZE(b)  (MEM32(b) & ~15u)
 #define B_USED(b)  (MEM32(b) & 1u)
@@ -33,10 +38,15 @@ static HostLock *s_lock;
 static uint32_t s_top;          /* début de la réserve non découpée */
 static uint32_t s_last_size;    /* taille du dernier bloc avant la réserve */
 static uint32_t s_bins[NBINS];
+static uint32_t s_level_map, s_sub_map[32];   /* classes non vides */
 static uint32_t s_used_bytes, s_peak_bytes;
 static uint32_t s_vmem_top = GUEST_VMEM_LO;
 
-static uint32_t bin_of(uint32_t size) { return 31u - (uint32_t)__builtin_clz(size); }
+/* Taille >= 32 : la puissance de 2, puis les 4 bits suivants. */
+static uint32_t bin_of(uint32_t size) {
+    uint32_t l = 31u - (uint32_t)__builtin_clz(size);
+    return l << SUB_LOG | ((size >> (l - SUB_LOG)) & (SUBS - 1u));
+}
 
 static void bin_insert(uint32_t b) {
     uint32_t i = bin_of(B_SIZE(b));
@@ -44,12 +54,36 @@ static void bin_insert(uint32_t b) {
     B_PREVF(b) = 0;
     if (s_bins[i]) B_PREVF(s_bins[i]) = b;
     s_bins[i] = b;
+    s_sub_map[i >> SUB_LOG] |= 1u << (i & (SUBS - 1u));
+    s_level_map |= 1u << (i >> SUB_LOG);
 }
 
 static void bin_remove(uint32_t b) {
     uint32_t i = bin_of(B_SIZE(b)), n = B_NEXTF(b), p = B_PREVF(b);
     if (p) B_NEXTF(p) = n; else s_bins[i] = n;
     if (n) B_PREVF(n) = p;
+    if (!s_bins[i]) {
+        uint32_t l = i >> SUB_LOG;
+        s_sub_map[l] &= ~(1u << (i & (SUBS - 1u)));
+        if (!s_sub_map[l]) s_level_map &= ~(1u << l);
+    }
+}
+
+/* Un bloc libre d'au moins `need` octets, 0 s'il n'y en a pas à portée. */
+static uint32_t find_free(uint32_t need) {
+    uint32_t i = bin_of(need), tries = 0;
+    for (uint32_t c = s_bins[i]; c && tries < NEAR_TRIES; c = B_NEXTF(c), tries++)
+        if (B_SIZE(c) >= need) return c;
+    /* Toute classe supérieure convient : son premier bloc suffit. */
+    uint32_t l = i >> SUB_LOG, sub = i & (SUBS - 1u);
+    uint32_t m = s_sub_map[l] & ~((2u << sub) - 1u);
+    if (!m) {
+        uint32_t up = l < 31u ? s_level_map & ~((2u << l) - 1u) : 0;
+        if (!up) return 0;
+        l = (uint32_t)__builtin_ctz(up);
+        m = s_sub_map[l];
+    }
+    return s_bins[l << SUB_LOG | (uint32_t)__builtin_ctz(m)];
 }
 
 void host_heap_init(void) {
@@ -57,6 +91,8 @@ void host_heap_init(void) {
     s_top = GUEST_HEAP_LO;
     s_last_size = 0;
     memset(s_bins, 0, sizeof s_bins);
+    memset(s_sub_map, 0, sizeof s_sub_map);
+    s_level_map = 0;
     s_vmem_top = GUEST_VMEM_LO;
 }
 
@@ -64,10 +100,7 @@ static uint32_t alloc_locked(uint32_t size, int zero) {
     uint32_t need = ((size ? size : 1u) + 15u) & ~15u;
     need += HDR;
     if (need < MIN_BLOCK) need = MIN_BLOCK;
-    uint32_t b = 0;
-    for (uint32_t i = bin_of(need); i < NBINS && !b; i++)
-        for (uint32_t c = s_bins[i]; c; c = B_NEXTF(c))
-            if (B_SIZE(c) >= need) { b = c; break; }
+    uint32_t b = find_free(need);
     if (b) {
         bin_remove(b);
         uint32_t have = B_SIZE(b);

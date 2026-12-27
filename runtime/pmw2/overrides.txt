@@ -22,8 +22,12 @@
 0x00593F84   # EncodeDXT1Color
 0x00594B04   # EncodeDXT1
 0x00589542   # CD3DXCodec_DXT::DecodeRow
+0x0057D97C   # triangle filter (smaller texture levels)
 
 # Global 3D engine math & vertex buffer expansion (host_pmw2_fastmath.c) - verified 100% vs *_guest()
 0x005493B0   # mat4_mul (NEON)
 0x005495F0   # vec3_transform4 (NEON)
 0x0055F1A0   # mesh_prepare_vb
+0x0061F2A0   # _ftol2 (float to integer)
+0x0055EB00   # lit mesh -> vertex buffer
+0x00560540   # animated mesh -> vertex and index buffer

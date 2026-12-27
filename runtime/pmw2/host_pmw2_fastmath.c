@@ -6,6 +6,8 @@
  *   0x005495F0  vec3_transform4(M, in3, out4)[cdecl: out4 = [in3,1] * M, aliasing-safe]
  *   0x0055F1A0  mesh_prepare_vb(grp, desc)   [cdecl: VB cache check + triangle expansion]
  *
+ *   0x0061F2A0  _ftol2                       [x87 st(0) -> edx:eax]
+ *
  * Verified against *_guest() via automated differential test harness.
  */
 
@@ -228,4 +230,175 @@ void sub_0055F1A0(void)
     }
 
     g_esp += 4u;
+}
+
+/* =========================================================================
+ * 0x0061F2A0: _ftol2, the C library's float -> integer conversion (truncation)
+ *   in: st(0), popped; out: edx:eax. Called hundreds of times per frame.
+ *   The original saves, changes and restores the x87 control word each time.
+ * ========================================================================= */
+void sub_0061F2A0(void)
+{
+    PROFILE_NATIVE(0x0061F2A0u);
+    double v = g_fp_stack[g_fp_top & 7u];
+    g_fp_top = (g_fp_top + 1u) & 7u;
+    int64_t r;
+    if (v > -2147483648.0 && v < 2147483648.0) r = (int32_t)v;
+    else if (v >= -9223372036854775808.0 && v < 9223372036854775808.0) r = (int64_t)v;
+    else r = INT64_MIN;                       /* out of range or not a number */
+    g_eax = (uint32_t)r;
+    g_edx = (uint32_t)((uint64_t)r >> 32);
+    g_esp += 4u;
+}
+
+/* The game stores a colour as R,G,B,A bytes; Direct3D wants 0xAARRGGBB. */
+static inline uint32_t rgba_to_d3d(const uint8_t *c)
+{
+    return (uint32_t)c[3] << 24 | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
+}
+
+#define VB_ENTRY(idx) (0x007F8500u + (idx) * 36u)   /* +0x0C index buffer, +0x10 older one, +0x18 owner */
+
+/* =========================================================================
+ * 0x0055EB00: mesh_prepare_vb for lit meshes (32-byte vertices with a normal)
+ *   ARG(0) = mesh group, ARG(1) = mesh description, ARG(2) = normals (0: nothing to do)
+ * ========================================================================= */
+void sub_0055EB00(void)
+{
+    PROFILE_NATIVE(0x0055EB00u);
+    uint32_t grp = ARG(0), desc = ARG(1), normals = ARG(2);
+    uint32_t force = MEM32(0x0088850Cu), idx = MEM32(grp + 0x18u);
+    int cached = idx < 0x4000u && MEM32(VB_ENTRY(idx) + 0x18u) == grp;
+    if (!normals || (cached && force != 1u)) { g_esp += 4u; return; }
+
+    uint32_t n = MEM32(grp + 0x0Cu) * 3u;
+    if (cached) {
+        idx = host_call_guest_cdecl(0x0055DB00u, 1, &idx);
+    } else {
+        uint32_t a[4] = { n, 0u, 0x56u, grp };
+        idx = host_call_guest_cdecl(0x0055D9E0u, 4, a);
+    }
+    PROFILE_NATIVE(0x0055EB00u);
+    if (n) {
+        const uint16_t *t  = (const uint16_t *)XBOX_PTR(MEM32(grp + 0x10u));
+        const float *pos   = (const float *)XBOX_PTR(MEM32(desc + 0x48u));
+        const uint8_t *col = (const uint8_t *)XBOX_PTR(MEM32(desc + 0x50u));
+        const float *nrm   = (const float *)XBOX_PTR(normals);
+        uint32_t *out      = (uint32_t *)XBOX_PTR(MEM32(0x007F84D8u));
+        for (uint32_t v = 0; v < n; v++, t += 3, out += 8) {
+            memcpy(out, pos + t[0] * 3u, 12);
+            out[3] = 0x42200000u;             /* 40.0f */
+            memcpy(out + 4, nrm + t[1] * 3u, 12);
+            out[7] = rgba_to_d3d(col + t[2] * 4u);
+        }
+        MEM32(0x007F84D8u) += n * 32u;
+    }
+    MEM32(grp + 0x18u) = idx;
+    host_call_guest_cdecl(0x0055DBA0u, 1, &idx);
+    uint32_t a[2] = { idx, MEM32(MEM32(0x008885E8u) + 4u) };
+    host_call_guest_cdecl(0x0055D9C0u, 2, a);
+    g_esp += 4u;
+}
+
+/* out = [in, 1] * M */
+static inline void bone_transform(const float *M, const float *in, float out[3])
+{
+#if defined(__ARM_NEON)
+    float32x4_t r = vmlaq_n_f32(vld1q_f32(M + 12), vld1q_f32(M), in[0]);
+    r = vmlaq_n_f32(r, vld1q_f32(M + 4), in[1]);
+    r = vmlaq_n_f32(r, vld1q_f32(M + 8), in[2]);
+    vst1_f32(out, vget_low_f32(r));
+    vst1q_lane_f32(out + 2, r, 2);
+#else
+    float x = in[0], y = in[1], z = in[2];
+    for (int k = 0; k < 3; k++) out[k] = x * M[k] + y * M[4 + k] + z * M[8 + k] + M[12 + k];
+#endif
+}
+
+/* =========================================================================
+ * 0x00560540: animated mesh group -> vertex and index buffer, every frame
+ *   ARG(0) = mesh group, ARG(1) = mesh description, ARG(2) = normals, ARG(3) = skeleton (+4: bone numbers)
+ *   Each corner is four 16-bit numbers: position, normal, colour, bone.
+ *   The original fills a temporary buffer one field at a time, then copies it into the vertex buffer;
+ *   here each corner goes straight to its place.
+ * ========================================================================= */
+void sub_00560540(void)
+{
+    PROFILE_NATIVE(0x00560540u);
+    uint32_t grp = ARG(0), desc = ARG(1), normals = ARG(2), skel = ARG(3);
+    uint32_t n = MEM32(grp + 0x0Cu) * 3u, idx = MEM32(grp + 0x18u);
+
+    MEM32(0x007F8318u) = MEM32(0x007F833Cu);
+    if ((int32_t)MEM32(0x00888538u) < (int32_t)n) MEM32(0x00888538u) = n;
+
+    uint32_t ib;
+    if (idx < 0x4000u && MEM32(VB_ENTRY(idx) + 0x18u) == grp) {
+        ib = MEM32(VB_ENTRY(idx) + 0x0Cu);
+        MEM32(0x00888504u) = ib;
+    } else {
+        uint32_t dev = MEM32(0x007CEA0Cu);
+        uint32_t a[7] = { dev, n * 2u, 0x208u, 0x65u, 0u, 0x00888504u, 0u };
+        host_call_guest(MEM32(MEM32(dev) + 0x6Cu), 7, a);      /* CreateIndexBuffer */
+        ib = MEM32(0x00888504u);
+    }
+    /* A guest word for Lock's result: our own first argument's slot, no longer needed. */
+    uint32_t slot = g_esp + 4u;
+    uint32_t lock[5] = { ib, 0u, 0u, slot, 0x2000u };
+    host_call_guest(MEM32(MEM32(ib) + 0x2Cu), 5, lock);
+    uint16_t *index = (uint16_t *)XBOX_PTR(MEM32(slot));
+    MEM32(slot) = grp;
+    for (uint32_t v = 0; v < n; v++) index[v] = (uint16_t)v;
+
+    /* The buffers of the previous frame. */
+    idx = MEM32(grp + 0x18u);
+    if (idx < 0x4000u && MEM32(VB_ENTRY(idx) + 0x18u) == grp) {
+        uint32_t old = MEM32(VB_ENTRY(idx) + 0x10u);
+        if (old) {
+            host_call_guest(MEM32(MEM32(old) + 8u), 1, &old);  /* Release */
+            idx = MEM32(grp + 0x18u);
+            MEM32(VB_ENTRY(idx) + 0x10u) = 0u;
+        }
+    }
+    MEM32(0x007F831Cu) = n;
+    uint32_t a4[4] = { n, n, 0x56u, grp };
+    idx = host_call_guest_cdecl(0x0055D9E0u, 4, a4);
+    MEM32(grp + 0x18u) = idx;
+    PROFILE_NATIVE(0x00560540u);
+
+    const uint16_t *t     = (const uint16_t *)XBOX_PTR(MEM32(grp + 0x10u));
+    const float *pos      = (const float *)XBOX_PTR(MEM32(desc + 0x48u));
+    const uint8_t *col    = (const uint8_t *)XBOX_PTR(MEM32(desc + 0x50u));
+    const float *nrm      = (const float *)XBOX_PTR(normals);
+    const uint16_t *bones = (const uint16_t *)XBOX_PTR(MEM32(skel + 4u));
+    const float *pos_m    = (const float *)XBOX_PTR(MEM32(0x00888540u));
+    const float *nrm_m    = (const float *)XBOX_PTR(MEM32(0x00888544u));
+    float *out            = (float *)XBOX_PTR(MEM32(0x007F84D8u)), weight = 0.0f;
+    for (uint32_t v = 0; v < n; v++, t += 4, out += 8) {
+        uint32_t bone = bones[t[3]];
+        if (v % 3u == 0) weight = (float)(t[3] * 4u);   /* the original writes the first corner's in all three */
+        uint32_t color = rgba_to_d3d(col + t[2] * 4u);
+        bone_transform(pos_m + bone * 16u, pos + t[0] * 3u, out);
+        out[3] = weight;
+        bone_transform(nrm_m + bone * 16u, nrm + t[1] * 3u, out + 4);
+        memcpy(out + 7, &color, 4);
+    }
+
+    ib = MEM32(0x00888504u);
+    host_call_guest(MEM32(MEM32(ib) + 0x30u), 1, &ib);         /* Unlock */
+    MEM32(VB_ENTRY(idx) + 0x0Cu) = MEM32(0x00888504u);
+    host_call_guest_cdecl(0x0055DBA0u, 1, &idx);
+    uint32_t a2[2] = { MEM32(grp + 0x18u), MEM32(MEM32(0x008885E8u) + 4u) };
+    host_call_guest_cdecl(0x0055D9C0u, 2, a2);
+    g_esp += 4u;
+}
+
+/* Sprite lists sorted by depth: 8192 heads, nearly all empty. Offset of the next one in use, or of the last. */
+uint32_t pmw2_next_list(uint32_t base, uint32_t offset)
+{
+    const uint32_t *p = (const uint32_t *)XBOX_PTR(base);
+    uint32_t i = offset / 4u;
+    while (i < 8191u && (i & 7u)) { if (p[i]) return i * 4u; i++; }
+    while (i < 8184u && !(p[i] | p[i + 1] | p[i + 2] | p[i + 3] | p[i + 4] | p[i + 5] | p[i + 6] | p[i + 7])) i += 8u;
+    while (i < 8191u && !p[i]) i++;
+    return i * 4u;
 }

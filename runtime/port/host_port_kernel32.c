@@ -965,8 +965,26 @@ static void w_FileTimeToSystemTime(void) {
     MEM16(p + 12) = (uint16_t)(secs_day % 60); MEM16(p + 14) = (uint16_t)ms;
     STDCALL_RET(2, TRUE_);
 }
+/* Test build: PMW2_STEP_US=16667 gives the game a clock that advances by that much per frame, so that two
+ * runs with the same input show the same pictures. Each read adds 1 us: a wait on the clock still ends. */
+uint32_t host_frame_count(void);
+#ifdef __vita__
+#define guest_step_us() 0u
+#else
+static uint64_t guest_step_us(void) {
+    static int step = -1;
+    static volatile uint32_t reads;
+    if (step < 0) { const char *e = getenv("PMW2_STEP_US"); step = e ? atoi(e) : 0; }
+    if (!step) return 0;
+    return 1000000u + (uint64_t)host_frame_count() * (uint32_t)step + __sync_add_and_fetch(&reads, 1);
+}
+#endif
+static uint32_t guest_ticks_ms(void) {
+    uint64_t us = guest_step_us();
+    return us ? (uint32_t)(us / 1000u) : host_os_ticks_ms();
+}
 static void w_QueryPerformanceCounter(void) {
-    uint64_t v = host_os_perf_counter();
+    uint64_t us = guest_step_us(), v = us ? us * host_os_perf_frequency() / 1000000u : host_os_perf_counter();
     MEM32(ARG(0)) = (uint32_t)v;
     MEM32(ARG(0) + 4) = (uint32_t)(v >> 32);
     STDCALL_RET(1, TRUE_);
@@ -977,8 +995,8 @@ static void w_QueryPerformanceFrequency(void) {
     MEM32(ARG(0) + 4) = (uint32_t)(v >> 32);
     STDCALL_RET(1, TRUE_);
 }
-static void w_GetTickCount(void) { STDCALL_RET(0, host_os_ticks_ms()); }
-static void w_timeGetTime(void) { STDCALL_RET(0, host_os_ticks_ms()); }
+static void w_GetTickCount(void) { STDCALL_RET(0, guest_ticks_ms()); }
+static void w_timeGetTime(void) { STDCALL_RET(0, guest_ticks_ms()); }
 static void w_timeBeginPeriod(void) { STDCALL_RET(1, 0); }
 static void w_timeEndPeriod(void) { STDCALL_RET(1, 0); }
 

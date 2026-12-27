@@ -26,6 +26,7 @@
 extern volatile uint64_t g_host_load_activity;
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(__ARM_NEON)
@@ -606,8 +607,7 @@ void sub_00594B04(void) {
 }
 
 /* 0x00589542: CD3DXCodec_DXT::DecodeRow(ecx=this, row, slice, out_va) -> thiscall ret 12.
- * Fast path when cache is already allocated and color-key/post-filter (this+0x18, this+0x10) are off;
- * falls back to sub_00589542_guest() for allocation or rare color-key/post-processing paths. */
+ * Falls back to sub_00589542_guest() for the first call (cache allocation) and the post filter (this+0x10). */
 void sub_00589542_guest(void);
 
 void sub_00589542(void) {
@@ -618,7 +618,7 @@ void sub_00589542(void) {
     uint32_t has_post = MEM32(self + 0x10u);
     uint32_t dec_fn = MEM32(self + 0x8Cu);
 
-    if (!cache_va || has_colorkey || has_post ||
+    if (!cache_va || has_post ||
         (dec_fn != 0x00594805u && dec_fn != 0x00594945u && dec_fn != 0x005949C8u)) {
         sub_00589542_guest();
         return;
@@ -682,5 +682,139 @@ void sub_00589542(void) {
         x++;
     }
 
+    if (has_colorkey) {
+        /* A pixel equal to the key once rounded to the 5:6:5:alpha grid becomes transparent black. */
+        const float *key = (const float *)G2H(self + 0x24u);
+        float a_scale = MEMF(self + 0x80u), a_inv = MEMF(self + 0x84u);
+        float *p = (float *)G2H(out_va), *end = p + 4u * width;
+        for (; p < end; p += 4) {
+            if ((float)trunc_i32(p[0] * 31.0f + 0.5f) * K_INV31 == key[0] &&
+                (float)trunc_i32(p[1] * 63.0f + 0.5f) * K_INV63 == key[1] &&
+                (float)trunc_i32(p[2] * 31.0f + 0.5f) * K_INV31 == key[2] &&
+                (float)trunc_i32(a_scale * p[3] + 0.5f) * a_inv == key[3])
+                p[0] = p[1] = p[2] = p[3] = 0.0f;
+        }
+    }
+
     STDCALL_RET(3, 0u);
+}
+
+/* 0x0057D97C: D3DX triangle filter, one slice (ecx = this: [0] source codec, [4] destination codec,
+ * [8] filter flags). It makes the smaller texture levels while a level loads.
+ * The original adds every source pixel to every destination row it touches; the filter is separable, so
+ * each source row is first reduced to the destination width, then added to those rows. */
+typedef struct { uint32_t buf, left; } FilterRow;
+
+static uint32_t call_codec(uint32_t codec, uint32_t slot, uint32_t row, uint32_t pixels) {
+    uint32_t a[3] = { row, 0u, pixels };
+    g_ecx = codec;
+    return host_call_guest(MEM32(MEM32(codec) + slot), 3, a);
+}
+
+static void row_add(float *dst, const float *src, float w, uint32_t pixels) {
+    for (uint32_t i = 0; i < pixels; i++, dst += 4, src += 4) {
+#if defined(__ARM_NEON)
+        vst1q_f32(dst, vmlaq_n_f32(vld1q_f32(dst), vld1q_f32(src), w));
+#else
+        for (int k = 0; k < 4; k++) dst[k] += src[k] * w;
+#endif
+    }
+}
+
+static void row_clamp(float *p, uint32_t pixels, float rgb_low, float a_low) {
+#if defined(__ARM_NEON)
+    float32x4_t lo = vsetq_lane_f32(a_low, vdupq_n_f32(rgb_low), 3), hi = vdupq_n_f32(1.0f);
+    for (; pixels; pixels--, p += 4) vst1q_f32(p, vminq_f32(vmaxq_f32(vld1q_f32(p), lo), hi));
+#else
+    for (; pixels; pixels--, p += 4)
+        for (int k = 0; k < 4; k++) {
+            float lo = k == 3 ? a_low : rgb_low;
+            p[k] = p[k] < lo ? lo : p[k] < 1.0f ? p[k] : 1.0f;
+        }
+#endif
+}
+
+/* Source row -> destination width. tab: for each source pixel, its [length][(pixel, weight)...] entry. */
+static void row_reduce(float *out, uint32_t out_pixels, const float *in, const uint32_t *tab, const uint32_t *tab_end) {
+    memset(out, 0, out_pixels * 16u);
+    for (; tab < tab_end; in += 4) {
+        const uint32_t *next = tab + tab[0] / 4u;
+        for (tab++; tab < next; tab += 2) {
+            float *o = out + 4u * tab[0], w;
+            memcpy(&w, tab + 1, 4);
+#if defined(__ARM_NEON)
+            vst1q_f32(o, vmlaq_n_f32(vld1q_f32(o), vld1q_f32(in), w));
+#else
+            for (int k = 0; k < 4; k++) o[k] += in[k] * w;
+#endif
+        }
+    }
+}
+
+void sub_0057D97C(void) {
+    PROFILE_NATIVE(0x0057D97Cu);
+    uint32_t self = g_ecx, src = MEM32(self), dst = MEM32(self + 4u), flags = MEM32(self + 8u);
+    if (MEM32(dst + 0x70u) != 1u || MEM32(src + 0x70u) != 1u) { g_eax = 0x80004005u; g_esp += 4u; return; }
+    uint32_t sw = MEM32(src + 0x68u), sh = MEM32(src + 0x6Cu), dw = MEM32(dst + 0x68u), dh = MEM32(dst + 0x6Cu);
+    uint32_t kind = MEM32(src + 8u);
+
+    uint32_t ax[3] = { sw, dw, ~(flags >> 16) & 1u }, ay[3] = { sh, dh, ~(flags >> 17) & 1u };
+    uint32_t tx = host_call_guest(0x0057A6F4u, 3, ax);
+    uint32_t ty = tx ? host_call_guest(0x0057A6F4u, 3, ay) : 0u;
+    uint32_t result = 0x80004005u;
+    if (tx && ty) {
+        const uint32_t *x_tab = (const uint32_t *)G2H(tx), *x_end = x_tab + x_tab[0] / 4u;
+        const uint32_t *y_tab = (const uint32_t *)G2H(ty), *y_end = y_tab + y_tab[0] / 4u;
+        FilterRow *rows = calloc(dh ? dh : 1u, sizeof *rows);
+        uint32_t *spare = malloc((dh ? dh : 1u) * sizeof *spare), nspare = 0;
+        if (!rows || !spare) host_fatal("texture filter: out of memory");
+        uint32_t in_va = host_alloc(sw * 16u, 1), mid_va = host_alloc(dw * 16u, 0);
+        float *mid = (float *)G2H(mid_va);
+
+        for (const uint32_t *t = y_tab + 1; t < y_end; ) {
+            const uint32_t *next = t + t[0] / 4u;
+            for (t++; t < next; t += 2) rows[t[0]].left++;
+        }
+        uint32_t y = 0;
+        for (const uint32_t *t = y_tab + 1; t < y_end; y++) {
+            const uint32_t *next = t + t[0] / 4u;
+            t++;
+            for (const uint32_t *e = t; e < next; e += 2) {
+                FilterRow *r = &rows[e[0]];
+                if (r->buf) continue;
+                r->buf = nspare ? spare[--nspare] : host_alloc(dw * 16u, 0);
+                memset(G2H(r->buf), 0, dw * 16u);
+            }
+            call_codec(src, 4u, y, in_va);
+            PROFILE_NATIVE(0x0057D97Cu);
+            row_reduce(mid, dw, (const float *)G2H(in_va), x_tab + 1, x_end);
+            for (const uint32_t *e = t; e < next; e += 2) {
+                float w;
+                memcpy(&w, e + 1, 4);
+                row_add((float *)G2H(rows[e[0]].buf), mid, w, dw);
+            }
+            for (; t < next; t += 2) {
+                FilterRow *r = &rows[t[0]];
+                if (--r->left) continue;
+                float *p = (float *)G2H(r->buf);
+                if (kind == 1u) row_clamp(p, dw, 0.0f, 0.0f);
+                else if (kind == 2u) row_clamp(p, dw, -1.0f, 0.0f);
+                else if (kind == 3u) row_clamp(p, dw, -1.0f, -1.0f);
+                call_codec(dst, 8u, t[0], r->buf);
+                spare[nspare++] = r->buf;
+                r->buf = 0;
+            }
+        }
+        while (nspare) host_free(spare[--nspare]);
+        for (uint32_t i = 0; i < dh; i++) if (rows[i].buf) host_free(rows[i].buf);
+        host_free(mid_va);
+        host_free(in_va);
+        free(spare);
+        free(rows);
+        result = 0u;
+    }
+    if (ty) host_call_guest_cdecl(0x006208ABu, 1, &ty);
+    if (tx) host_call_guest_cdecl(0x006208ABu, 1, &tx);
+    g_eax = result;
+    g_esp += 4u;
 }

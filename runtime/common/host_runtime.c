@@ -263,6 +263,7 @@ uint32_t host_call_guest(uint32_t fn_va, int nargs, const uint32_t *args) { retu
 uint32_t host_call_guest_cdecl(uint32_t fn_va, int nargs, const uint32_t *args) { return call_guest(fn_va, nargs, args, 0); }
 static uint32_t call_guest(uint32_t fn_va, int nargs, const uint32_t *args, int callee_pops) {
     recomp_func_t f = recomp_lookup(fn_va);
+    if (!f && fn_va >= 0xFE000000u) f = recomp_lookup_kernel(fn_va);   /* one of our own Direct3D methods */
     if (!f) {
         host_record_missing_code(fn_va);
         host_fatal("rappel vers 0x%08X : aucune fonction traduite à cette adresse", fn_va);

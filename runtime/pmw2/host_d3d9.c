@@ -545,7 +545,7 @@ static void bf_Lock(void) {
          * ordinary locks preserve every byte outside the writes. */
         int discard = (ARG(4) & 0x2000u) && ARG(1) == 0 &&
                       (!ARG(2) || ARG(2) == r->size);
-        r->data = host_alloc(r->size ? r->size : 4u, discard);
+        r->data = host_alloc(r->size ? r->size : 4u, 0);   /* after DISCARD the contents are undefined */
         ++g_d3d_vertex_rotations;
         if (!discard) {
             memcpy(G2H(r->data), G2H(previous), r->size);

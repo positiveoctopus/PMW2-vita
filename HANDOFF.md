@@ -834,7 +834,7 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
 
 ## Repeatable Forest 2 Linux probe
 
-- `tools/pmw2/probe_forest2.py` creates a separate local flattened guest
+- `tools/pmw2/probe_level.py` (formerly `probe_forest2.py`) creates a separate local flattened guest
   image that redirects the Forest 1 menu entry to Forest 2. It validates
   the two table entries and only replaces their display name and archive
   pointers. Use separate scratch saves and point `PMW2_EXE` at the output.

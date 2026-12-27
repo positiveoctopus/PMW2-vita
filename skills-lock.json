@@ -1,10 +1,10 @@
 {
   "skills": {
     "vita-port": {
-      "commit": "20b36fd2312580e66e2cd977c4d9458ebb46e501",
-      "computedHash": "ac2de7a29f1b6742d62551cb3b7eeee2a82e4e5cd9bd56155c85e6ff1ec3a5e7",
+      "commit": "9de220886aaa793738c1890b74bd6e55c1129a68",
+      "computedHash": "4fd12358a7c75a2df6a8578e6fe2d3a55244f5a39a82316b4122e1fdeab1a312",
       "skillPath": "skills/vita-port/SKILL.md",
-      "source": "yannis100/vita-port-skill",
+      "source": "Yannis100/vita-port-skill",
       "sourceType": "github"
     }
   },
