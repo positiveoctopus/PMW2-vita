@@ -2,6 +2,7 @@
 
 uso: python3 -I spyro/estrai_xbe.py <gioco.xiso> [cartella]          solo default.xbe (predefinito: game/spyro)
      python3 -I spyro/estrai_xbe.py <gioco.xiso> [cartella] --tutto  tutti i file del disco
+    python3 -I spyro/estrai_xbe.py <gioco.xiso> --elenco            solo nomi e dimensioni, non estrae niente
 
 Serve solo Python 3. L'immagine viene letta, mai modificata. Uscita: 0 edizione nota, 2 sconosciuta, 1 errore.
 """
@@ -51,7 +52,8 @@ def files(f, base, sector, size, prefix=""):
 
 def main(argv):
     everything = "--tutto" in argv
-    argv = [a for a in argv if a != "--tutto"]
+    only_list = "--elenco" in argv
+    argv = [a for a in argv if a not in ("--tutto", "--elenco")]
     if not 1 <= len(argv) <= 2:
         raise SystemExit(__doc__)
     out = Path(argv[1] if len(argv) == 2 else "game/spyro")
@@ -64,6 +66,11 @@ def main(argv):
         else:
             raise SystemExit("non è un'immagine di un disco Xbox")
         listing = list(files(f, base, *struct.unpack_from("<II", head, 20)))
+        if only_list:
+            for name, _, size in listing:
+                print(f"{size:>12,}  {name}")
+            print(f"{sum(x[2] for x in listing):>12,}  totale")
+            return 0
         xbe = next((x for x in listing if x[0].lower() == "default.xbe"), None)
         if not xbe:
             raise SystemExit("default.xbe non trovato")

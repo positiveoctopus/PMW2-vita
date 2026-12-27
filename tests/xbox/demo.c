@@ -160,8 +160,8 @@ static NI void t_draw(void) {
           ((volatile u32 *)(((u32)fb & 0x03FFFFFF) | 0xF0000000u))[60 * W + 60] == fb[60 * W + 60]);
 }
 static NI void t_devices(void) {
-    REG8(0xFEC0010B) = 2;                                            /* AC97: a channel reset ends at once */
-    u32 ac97 = REG8(0xFEC0010B) & 2, usb = REG(0xFED00000) & 0xFF;   /* HcRevision */
+    REG8(0xFEC0017B) = 2; REG8(0xFEC0010B) = 2;                                            /* AC97: a channel reset ends at once */
+    u32 ac97 = (REG8(0xFEC0010B) | REG8(0xFEC0017B)) & 2, usb = REG(0xFED00000) & 0xFF;   /* HcRevision */
     REG(0xFE802000) = 1 << 3;                                        /* the APU sequencer on */
     u32 a = REG(0xFE80200C); wait_ms(100); u32 b = REG(0xFE80200C);  /* the APU's sample counter */
     volatile u8 *base = (volatile u8 *)0xFED00000;                   /* the same register through a pointer */

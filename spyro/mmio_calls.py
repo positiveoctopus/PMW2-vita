@@ -1,6 +1,6 @@
 """Turns device register accesses in translated code into calls (xbox_MmioRead / xbox_MmioWrite).
 
-usage: python3 -I spyro/mmio_calls.py <gen dir> [function address ...]
+usage: python3 -I spyro/mmio_calls.py <gen dir> [function address | first-last ...]   (hexadecimal)
 
 A 32-bit host has no room to trap them as page faults. In every function that names an address in
 0xFE800000..0xFEFFFFFF (APU, AC97, USB), and in those listed, each access that is not to the stack checks its address
@@ -52,23 +52,23 @@ def rewrite(s):
 
 
 def main():
-    gen, listed = Path(sys.argv[1]), {int(a, 16) for a in sys.argv[2:]}
+    gen, listed = Path(sys.argv[1]), [[int(x, 16) for x in (a.split('-') * 2)[:2]] for a in sys.argv[2:]]
     changed = 0
     for path in sorted(gen.glob("recomp_[0-9]*.c")):
         lines = path.read_text().split("\n")
         starts = [i for i, l in enumerate(lines) if FUNC.match(l)] + [len(lines)]
         for a, b in zip(starts, starts[1:]):
             m = FUNC.match(lines[a])
-            if not (m[2] and int(m[2], 16) in listed) and not any(map(device, lines[a:b])):
+            if not (m[2] and any(a0 <= int(m[2], 16) <= a1 for a0, a1 in listed)) and not any(map(device, lines[a:b])):
                 continue
             changed += 1
             lines[a:b] = [rewrite(l) for l in lines[a:b]]
-            print("registri:", m[1])
         text = "\n".join(lines)
         if '"mmio_access.h"' not in text:
             text = text.replace('#include "recomp_funcs.h"', '#include "recomp_funcs.h"\n#include "mmio_access.h"', 1)
             assert '"mmio_access.h"' in text, path
-        path.write_text(text)
+        if text != path.read_text():
+            path.write_text(text)
     print(f"{changed} funzioni con registri")
 
 

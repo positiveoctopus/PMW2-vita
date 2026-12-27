@@ -26,7 +26,7 @@ index d134e37..0027678 100644
                                          pa, pa < (64u << 20) ? xbox_PhysRamNameMap()[pa >> 12] : 9,
                                          pa < (64u << 20) ? xbox_ContiguousPageMap()[pa >> 12] : 9,
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index 2c96333..a3c7073 100644
+index 2c96333..486bc62 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
 @@ -65,10 +65,10 @@ int  xbox_worker_stack_alloc(void);
@@ -105,7 +105,24 @@ index 2c96333..a3c7073 100644
          value_length,
          result_va ? (PULONG)&BRIDGE_MEM32(result_va) : NULL);
  
-@@ -8227,7 +8227,7 @@ static void bridge_IoAllocateIrp(void)
+@@ -2026,8 +2026,16 @@ static void bridge_KeSetEvent(void)
+     h = ke_shadow_lookup(guest_va);
+     if (!h)
+         h = bridge_resolve_handle(guest_va);
++#ifdef _WIN32
+     if (!h)
+         h = XBOX_TO_NATIVE(guest_va);
++#else
++    if (!h) {   /* the POSIX SetEvent would dereference a guest address: keep the state in the guest object */
++        g_eax = BRIDGE_MEM32(guest_va + 4) != 0;
++        BRIDGE_MEM32(guest_va + 4) = 1;
++        return;
++    }
++#endif
+     if (h)
+         g_eax = (uint32_t)SetEvent(h);
+     else
+@@ -8227,7 +8235,7 @@ static void bridge_IoAllocateIrp(void)
      (void)charge_quota;
      va = xbox_HeapAlloc(total, 16);
      if (va)
@@ -114,7 +131,7 @@ index 2c96333..a3c7073 100644
      else
          fprintf(stderr, "  [KERNEL] IoAllocateIrp: %u bytes REFUSED\n", total);
      g_eax = va;
-@@ -8859,7 +8859,7 @@ static void bridge_MmDbgAllocateMemory(void)
+@@ -8859,7 +8867,7 @@ static void bridge_MmDbgAllocateMemory(void)
      }
      va = xbox_HeapAlloc(size, 16);
      if (va)
@@ -123,7 +140,7 @@ index 2c96333..a3c7073 100644
      g_eax = va;
  }
  
-@@ -11088,7 +11088,7 @@ void xbox_kernel_bridge_init(void)
+@@ -11088,7 +11096,7 @@ void xbox_kernel_bridge_init(void)
      /* The thunk table lives in .rdata which is marked PAGE_READONLY.
       * Temporarily make it writable so we can patch the ordinals. */
      VirtualProtect(
@@ -132,7 +149,7 @@ index 2c96333..a3c7073 100644
          g_thunk_table_count * 4,
          PAGE_READWRITE,
          &old_protect
-@@ -11166,7 +11166,7 @@ void xbox_kernel_bridge_init(void)
+@@ -11166,7 +11174,7 @@ void xbox_kernel_bridge_init(void)
          DWORD scan_protect;
          uint32_t low = g_thunk_table_base - LOOKBEHIND * 4;
  
@@ -141,7 +158,17 @@ index 2c96333..a3c7073 100644
                         LOOKBEHIND * 4, PAGE_READWRITE, &scan_protect);
  
          for (i = 1; i <= LOOKBEHIND; i++) {
-@@ -11195,13 +11195,13 @@ void xbox_kernel_bridge_init(void)
+@@ -11177,6 +11185,9 @@ void xbox_kernel_bridge_init(void)
+             if (!(current & 0x80000000)) {
+                 continue;            /* NULL separator or ordinary data */
+             }
++            if ((current & 0x7FFFFFFF) > 378) {
++                continue;            /* no such ordinal: a constant with its top bit set */
++            }
+             slot = g_thunk_table_count + i;   /* park these above the main run */
+             if (slot >= XBOX_KERNEL_THUNK_TABLE_SIZE) {
+                 break;
+@@ -11195,13 +11206,13 @@ void xbox_kernel_bridge_init(void)
                      va, g_slot_ordinals[slot], slot);
          }
  
@@ -327,7 +354,7 @@ index 19c7cbd..aa6acbf 100644
                  words++;
                  if (i + 1 < count && va >= end_va)
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
-index d9f0257..641ff26 100644
+index d9f0257..daca114 100644
 --- a/src/kernel/xbox_memory_layout.c
 +++ b/src/kernel/xbox_memory_layout.c
 @@ -47,6 +47,12 @@
@@ -353,7 +380,7 @@ index d9f0257..641ff26 100644
  #if defined(_WIN32)
      if (win_in_window((uintptr_t)addr, size)) {
          win_split_placeholder((uintptr_t)addr, size);
-@@ -842,6 +851,38 @@ extern bool apu_hook_handle_mmio_posix(void *ucv, uintptr_t fault_addr,
+@@ -842,6 +851,39 @@ extern bool apu_hook_handle_mmio_posix(void *ucv, uintptr_t fault_addr,
   * resumes after the emulated instruction. APU, then AC'97, then OHCI. Only
   * arm64 hosts have a decoder; elsewhere nothing is trapped and this returns
   * 0. */
@@ -380,19 +407,20 @@ index d9f0257..641ff26 100644
 +        return;
 +    }
 +    memcpy((void *)((uintptr_t)XBOX_FOLD(va) + g_memory_offset), &value, (size_t)size);
-+    /* AC97 channel reset completes at once (see ac97_clear_reset_bits) */
-+    if (va >= XBOX_MCPX_BASE + AC97_NABM_OFFSET && va < XBOX_MCPX_BASE + AC97_NABM_OFFSET + AC97_TRAP_BYTES) {
-+        uint32_t b;
-+        for (b = 0x0B; b <= 0x2B; b += 0x10)
-+            *(volatile uint8_t *)((uintptr_t)XBOX_FOLD(XBOX_MCPX_BASE + AC97_NABM_OFFSET + b) + g_memory_offset)
-+                &= (uint8_t)~AC97_RR;
++    /* AC97 channel reset completes at once (see ac97_clear_reset_bits): the control byte of every 16-byte
++     * channel, the SPDIF one at 0x17B included */
++    if (va >= XBOX_MCPX_BASE + AC97_NABM_OFFSET + 0x100 && va < XBOX_MCPX_BASE + AC97_NABM_OFFSET + 0x180) {
++        uint32_t at;
++        for (at = va; at < va + (uint32_t)size; at++)
++            if ((at & 0xFu) == 0xBu)
++                *(volatile uint8_t *)((uintptr_t)XBOX_FOLD(at) + g_memory_offset) &= (uint8_t)~AC97_RR;
 +    }
 +}
 +
  int xbox_PosixMmioFault(void *ucv, uintptr_t fault)
  {
  #if defined(__aarch64__)
-@@ -967,7 +1008,7 @@ static void poke_tick(void)
+@@ -967,7 +1009,7 @@ static void poke_tick(void)
              continue;
          {
              volatile uint32_t *w = (volatile uint32_t *)
@@ -401,7 +429,7 @@ index d9f0257..641ff26 100644
              if (*w != g_poke[i].value)
                  *w = g_poke[i].value;
          }
-@@ -986,7 +1027,7 @@ static void dsp_ack_tick(void)
+@@ -986,7 +1028,7 @@ static void dsp_ack_tick(void)
              continue;
          {
              volatile uint32_t *w = (volatile uint32_t *)
@@ -410,7 +438,7 @@ index d9f0257..641ff26 100644
              if (*w)
                  *w = 0;
          }
-@@ -1110,17 +1151,17 @@ static void counter_mirrors_tick(void)
+@@ -1110,17 +1152,17 @@ static void counter_mirrors_tick(void)
  
          if (!fence_readable(g_counter_mirrors[i].device_ptr_va, 4))
              continue;
@@ -431,7 +459,7 @@ index d9f0257..641ff26 100644
                                         + g_memory_offset);
              if (*dst != src)
                  *dst = src;
-@@ -1176,11 +1217,11 @@ static void frame_counter_bump(int i)
+@@ -1176,11 +1218,11 @@ static void frame_counter_bump(int i)
  
      if (!fence_readable(g_frame_counters[i].device_ptr_va, 4))
          return;
@@ -445,7 +473,7 @@ index d9f0257..641ff26 100644
                                + g_memory_offset);
      r = xbox_FrameCounterBump(&g_frame_counters[i].bump, p,
                                nv2a_pb_exec_flip_pacing(), GetTickCount());
-@@ -1302,11 +1343,11 @@ uint32_t xbox_Nv2aFenceWordVa(void)
+@@ -1302,11 +1344,11 @@ uint32_t xbox_Nv2aFenceWordVa(void)
  
          if (!fence_readable(g_fence_mirrors[i].device_ptr_va, 4))
              continue;
@@ -459,7 +487,7 @@ index d9f0257..641ff26 100644
                                           + g_memory_offset);
          if (get_ptr >= 0x80000000u && get_ptr - 0x80000000u <= 0x04000000u - 4u
                  && !(get_ptr & 3u) && fence_readable(get_ptr, 4))
-@@ -1322,20 +1363,20 @@ static void fence_mirrors_tick(void)
+@@ -1322,20 +1364,20 @@ static void fence_mirrors_tick(void)
  
          if (!fence_readable(g_fence_mirrors[i].device_ptr_va, 4))
              continue;
@@ -484,7 +512,7 @@ index d9f0257..641ff26 100644
                                         + g_memory_offset);
              if (*fence != put)
                  *fence = put;
-@@ -1394,7 +1435,7 @@ static void framebuffer_probe_tick(void)
+@@ -1394,7 +1436,7 @@ static void framebuffer_probe_tick(void)
      last_ms = now;
      if ((size_t)s_fb_va + s_fb_pitch * s_fb_height > g_memory_size)
          return;
@@ -493,7 +521,7 @@ index d9f0257..641ff26 100644
      n = (s_fb_pitch * s_fb_height) / 4;
      for (i = 0; i < n; i++) {
          sum = sum * 33u + p[i];
-@@ -1673,7 +1714,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+@@ -1673,7 +1715,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
           * up XNet. A live clock is also just the truth -- KeTickCount ticks on
           * hardware whether or not anyone is asleep. GetTickCount() shares the
           * millisecond unit, so the rate matches. */
@@ -502,7 +530,7 @@ index d9f0257..641ff26 100644
                                 + g_memory_offset) = GetTickCount();
  
          Sleep(0);  /* yield; the waiter is spinning on another core */
-@@ -2547,6 +2588,13 @@ volatile uint32_t g_icall_trace_idx = 0;
+@@ -2547,6 +2589,13 @@ volatile uint32_t g_icall_trace_idx = 0;
  volatile uint64_t g_icall_count = 0;
  
  static void xbox_heap_reset_base(void);
@@ -516,7 +544,7 @@ index d9f0257..641ff26 100644
  
  BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
  {
-@@ -2591,6 +2639,16 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -2591,6 +2640,16 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          (DWORD)g_memory_size,   /* low DWORD of size (64 MB) */
          NULL                    /* unnamed mapping */
      );
@@ -533,7 +561,7 @@ index d9f0257..641ff26 100644
      if (!g_mapping_handle) {
          fprintf(stderr, "xbox_MemoryLayoutInit: CreateFileMapping failed (error %lu)\n",
                  GetLastError());
-@@ -2702,10 +2760,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -2702,10 +2761,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          }
      }
  
@@ -547,7 +575,7 @@ index d9f0257..641ff26 100644
          g_mapping_handle = NULL;
          return FALSE;
      }
-@@ -2792,7 +2852,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -2792,7 +2853,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
       * Helper macro: convert Xbox VA to actual mapped address.
       * When g_memory_offset == 0 (ideal case), this is identity.
       */
@@ -556,7 +584,7 @@ index d9f0257..641ff26 100644
  
      /*
       * Copy XBE header to base address.
-@@ -2948,9 +3008,15 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -2948,9 +3009,15 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          uint32_t image_end = (g_xbox_image_hi + 0xFFFFu) & ~0xFFFFu;
          uint32_t region = image_end > XBOX_REGION_MIN ? image_end : XBOX_REGION_MIN;
          uint32_t stack_base = region + XBOX_REGION_STACK_OFF;
@@ -573,7 +601,7 @@ index d9f0257..641ff26 100644
  
          if (avail < 2 * MB) {
              fprintf(stderr,
-@@ -2960,10 +3026,25 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -2960,10 +3027,25 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                      g_xbox_image_hi, region, avail / 1024, top);
              return FALSE;
          }
@@ -599,7 +627,7 @@ index d9f0257..641ff26 100644
  
          g_xbox_region_base = region;
          g_xbox_stack_base  = stack_base;
-@@ -2973,7 +3054,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -2973,7 +3055,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          fprintf(stderr, "  Toolkit region: 0x%08X (image ends 0x%08X)%s\n",
                  region, g_xbox_image_hi,
                  region != XBOX_REGION_MIN ? " -- moved above the image" : "");
@@ -608,7 +636,7 @@ index d9f0257..641ff26 100644
              fprintf(stderr, "  Stack shrunk to %u KB so the heap keeps %u MB\n",
                      stack_size / 1024, (avail - stack_size) / MB);
      }
-@@ -3011,7 +3092,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3011,7 +3093,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
               * slots, and kernel.h notes 366 is short by 12. A title importing
               * a high ordinal would have had its table truncated here. */
              for (uint32_t t = 0; t < XBOX_KERNEL_THUNK_TABLE_SIZE; t++) {
@@ -617,7 +645,7 @@ index d9f0257..641ff26 100644
                  if (entry == 0) break;
                  thunk_count++;
              }
-@@ -3066,7 +3147,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3066,7 +3148,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
       * We use free space in the BSS area for the fake structures.
       */
      {
@@ -626,7 +654,7 @@ index d9f0257..641ff26 100644
          #define MEM32_INIT(va, val) (*(uint32_t *)XBOX_VA(va) = (uint32_t)(val))
  
          /* Fake TIB at address 0x0 */
-@@ -3198,6 +3279,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3198,6 +3280,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
       */
      {
          uintptr_t contig_native = XBOX_CONTIG_BASE + g_memory_offset;
@@ -637,7 +665,7 @@ index d9f0257..641ff26 100644
          g_contig_mapping = CreateFileMappingW(
              INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
              0, (DWORD)XBOX_CONTIG_SIZE, NULL);
-@@ -3208,6 +3293,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3208,6 +3294,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          if (!g_contig_memory)
              g_contig_memory = layout_commit_at((LPVOID)contig_native,
                                                 XBOX_CONTIG_SIZE);
@@ -645,7 +673,7 @@ index d9f0257..641ff26 100644
          if (g_contig_memory) {
              fprintf(stderr, "  Contiguous window: %u MB at Xbox VA 0x%08X\n",
                      XBOX_CONTIG_SIZE / (1024 * 1024), XBOX_CONTIG_BASE);
-@@ -3247,7 +3333,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3247,7 +3334,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
       * emulating NV2A. Nothing has needed that yet.
       */
      {
@@ -654,7 +682,7 @@ index d9f0257..641ff26 100644
          g_nv2a_memory = layout_commit_at((LPVOID)nv2a_native, XBOX_NV2A_SIZE);
          /* The pushbuffer survey rides on the same poll, so either
           * variable arms it. */
-@@ -3288,7 +3374,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3288,7 +3375,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
       * emulating the device.
       */
      {
@@ -663,7 +691,7 @@ index d9f0257..641ff26 100644
          g_mcpx_memory = layout_commit_at((LPVOID)mcpx_native, XBOX_MCPX_SIZE);
          g_mcpx_regs = g_mcpx_memory;
          if (g_mcpx_memory) {
-@@ -3374,7 +3460,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3374,7 +3461,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
  
      /* Flash ROM aperture -- see XBOX_FLASH_BASE for why. */
      {
@@ -672,7 +700,7 @@ index d9f0257..641ff26 100644
  
          g_flash_memory = layout_commit_at((LPVOID)flash_native,
                                            XBOX_FLASH_SIZE);
-@@ -3413,7 +3499,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3413,7 +3500,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
  #else
          #define KERNEL_ALLOC_SIZE KERNEL_PAGE_SIZE
  #endif
@@ -681,7 +709,7 @@ index d9f0257..641ff26 100644
          /* Already committed if the contiguous window above succeeded -
           * 0x80010000 sits inside it - so just use that storage. */
          g_kernel_memory = g_contig_memory
-@@ -3423,7 +3509,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3423,7 +3510,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
              /* Zero-fill then set e_lfanew = 0x80 (offset to PE header).
               * With the rest zeroed, NumberOfSections = 0 and the INIT
               * section search finds nothing, which is the safe path. */
@@ -694,7 +722,7 @@ index d9f0257..641ff26 100644
              *(uint32_t *)((uint8_t *)g_kernel_memory + 0x3C) = 0x80;  /* e_lfanew */
              fprintf(stderr, "  Kernel: fake PE header at Xbox VA 0x%08X (native %p)\n",
                      XBOX_KERNEL_BASE, g_kernel_memory);
-@@ -3456,6 +3547,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3456,6 +3548,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
       * writes at any mirror address correctly access the base data.
       */
      {
@@ -702,7 +730,7 @@ index d9f0257..641ff26 100644
          int mirrors_ok = 0;
          /* The tiled aperture is a specific architectural alias -- physical RAM
           * a second time at 0xF0000000, which is where titles render -- while
-@@ -3521,12 +3613,14 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3521,12 +3614,14 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          fprintf(stderr, "  RAM mirror: %d/%d views mapped (covers %d MB)\n",
                  mirrors_ok, XBOX_NUM_MIRRORS,
                  (int)((mirrors_ok + 1) * g_memory_size / (1024 * 1024)));
@@ -717,7 +745,7 @@ index d9f0257..641ff26 100644
          uint64_t mirror_top = (uint64_t)g_memory_size * (1u + XBOX_NUM_MIRRORS);
          uint64_t ext = ext_vma_span(mirror_top);
  
-@@ -3549,6 +3643,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3549,6 +3644,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
  #endif
          }
          guest_vmem_init(g_memory_offset, g_memory_size, mirror_top);
@@ -725,7 +753,7 @@ index d9f0257..641ff26 100644
      }
  
      /*
-@@ -3565,6 +3660,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3565,6 +3661,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
       * RAM lives in a file mapping.
       */
      {
@@ -733,7 +761,7 @@ index d9f0257..641ff26 100644
          uintptr_t tiled_native = XBOX_TILED_BASE + g_memory_offset;
          size_t tiled_size = xbox_TiledApertureSize();
          /* A view of the CONTIGUOUS window, not of RAM.
-@@ -3606,10 +3702,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3606,10 +3703,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                          " contiguous window is not mapped\n");
              } else {
                  volatile uint32_t *via_tiled =
@@ -746,7 +774,7 @@ index d9f0257..641ff26 100644
                                            + g_memory_offset);
                  uint32_t saved = *via_contig;
  
-@@ -3634,6 +3730,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3634,6 +3731,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                      " (error %lu); rendering writes will fault\n",
                      XBOX_TILED_BASE, GetLastError());
          }
@@ -754,7 +782,7 @@ index d9f0257..641ff26 100644
      }
  
  #if defined(_WIN32)
-@@ -3907,7 +4004,7 @@ static uint32_t heap_carve_free(uint32_t size, uint32_t alignment)
+@@ -3907,7 +4005,7 @@ static uint32_t heap_carve_free(uint32_t size, uint32_t alignment)
          g_heap_blocks[i].free = 0;
          if (back && !heap_insert_free(i + 1, start + size, back))
              g_heap_blocks[i].size += back;   /* table full: keep it attached */
@@ -763,7 +791,7 @@ index d9f0257..641ff26 100644
          return start;
      }
      return 0;
-@@ -3948,7 +4045,7 @@ static int g_thread_stacks_used = 0;
+@@ -3948,7 +4046,7 @@ static int g_thread_stacks_used = 0;
  uint32_t xbox_AllocThreadTib(void)
  {
      /* XBOX_VA is scoped to the loader; the same arithmetic, spelled here. */
@@ -772,7 +800,7 @@ index d9f0257..641ff26 100644
      const uint32_t tib_size = 0x40;
      uint32_t tib, block, thread_data, total;
  
-@@ -4059,8 +4156,6 @@ void xbox_FreeThreadStack(uint32_t stack_top)
+@@ -4059,8 +4157,6 @@ void xbox_FreeThreadStack(uint32_t stack_top)
   * without the switch.
   *
   * Locked: textures are created from loader threads as well as the main one. */
@@ -781,7 +809,7 @@ index d9f0257..641ff26 100644
  #define CONTIG_USABLE     ((XBOX_CONTIG_SIZE - XBOX_GPU_INSTANCE_DEFAULT) / CONTIG_PAGE)
  
  /* The last megabyte below 16 MB is kept for requests that must sit there.
-@@ -4080,8 +4175,13 @@ void xbox_FreeThreadStack(uint32_t stack_top)
+@@ -4080,8 +4176,13 @@ void xbox_FreeThreadStack(uint32_t stack_top)
   * buffers, for one). Keeping one megabyte back
   * changes nothing that is placed below 15 MB. A request whose range ends
   * below 16 MB can use the reserve; any other request skips it. */
@@ -795,7 +823,7 @@ index d9f0257..641ff26 100644
  
  /* Physical page 0 is never handed out. The real kernel keeps it, and the
   * XDK's USB stack relies on that: XPP carves its host controller structures
-@@ -4093,8 +4193,6 @@ void xbox_FreeThreadStack(uint32_t stack_top)
+@@ -4093,8 +4194,6 @@ void xbox_FreeThreadStack(uint32_t stack_top)
   * range request (lowest=0 included) gets it, and the page map still reports
   * it as window memory, which is what a device resolving XPP's physical
   * addresses needs. */
@@ -804,7 +832,7 @@ index d9f0257..641ff26 100644
  static uint8_t  g_contig_used[CONTIG_PAGES] = { CONTIG_RESERVED };
                                                 /* 1 = page belongs to a block */
  static uint32_t g_contig_len[CONTIG_PAGES];    /* pages, at a block's first page */
-@@ -4270,7 +4368,7 @@ uint32_t xbox_ContiguousAllocEx(uint32_t size, uint32_t alignment,
+@@ -4270,7 +4369,7 @@ uint32_t xbox_ContiguousAllocEx(uint32_t size, uint32_t alignment,
      contig_unlock();
  
      if (result)
@@ -813,7 +841,7 @@ index d9f0257..641ff26 100644
                 (size_t)n * CONTIG_PAGE);
      return result;
  }
-@@ -4538,7 +4636,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
+@@ -4538,7 +4637,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
              }
              g_heap_blocks[i].free = 0;
              result = g_heap_blocks[i].addr;
@@ -822,7 +850,7 @@ index d9f0257..641ff26 100644
              return result;
          }
      }
-@@ -4585,7 +4683,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
+@@ -4585,7 +4684,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
      g_heap_next = result + size;
  
      /* Zero-fill the allocated block (Xbox memory is always zeroed) */

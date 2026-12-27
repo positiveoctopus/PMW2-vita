@@ -49,31 +49,41 @@ Heap e memoria contigua si dividono la stessa RAM (`RECOMP_HEAP_MB`, predefinito
 I registri con un modello dietro (audio, USB) si raggiungono con `xbox_MmioRead`/`xbox_MmioWrite`, invece
 che intercettando errori di pagina.
 
-## Verificato e non verificato
-- Verificato (`tests/xbox/run.sh`, circa 10 secondi): il nostro programma Xbox viene tradotto e gira su Linux, a 64 bit e
-  a 32 bit con la finestra compatta. Tornano calcoli interi, SSE e x87, thread, lettura file, due triangoli disegnati
-  dai comandi GPU (rasterizzatore software), registri AC97, USB e audio.
-- L'edizione europea di `default.xbe` è riconosciuta; `translate.sh` la traduce (lento: vari minuti).
-- **Non verificato**: Spyro avviato, su qualunque macchina; il runtime sulla Vita; le prestazioni.
-  L'Xbox ha un Pentium III a 733 MHz, la Vita un Cortex-A9 a 444 MHz.
+## Verificato e non verificato (2026-12-27)
+- `default.xbe` europeo: tradotte 14.023 funzioni su 14.023, 1,5 milioni di righe di C (circa 15 minuti). Compila su Linux a 32 bit.
+- **Spyro si avvia su Linux** con la finestra di memoria compatta: crea i salvataggi, inizializza USB, Direct3D e DirectSound,
+  pulisce lo schermo, avvia il secondo thread ed entra nel ciclo principale. Lì cerca `Filelist.bin`, che non abbiamo, e si
+  ferma apposta (`sub_00022EE0`, ciclo infinito). Nessuna immagine ancora vista.
+- Memoria all'avvio: 50,9 MB contigui (un blocco da 37) più circa 1 MB di heap. Con `RECOMP_HEAP_MB=2` entra nei 64 MB,
+  con meno di 3 MB liberi: da ricontrollare in gioco.
+- `tests/xbox/run.sh` (circa 10 secondi): il nostro programma Xbox gira a 64 e 32 bit con i risultati attesi.
+- **Non verificato**: menu, livelli, audio, qualunque cosa sulla Vita, prestazioni.
+
+Comandi: `spyro/fetch.sh`, `spyro/translate.sh`, `spyro/build_spyro_linux.sh`, `spyro/run_linux.sh 30`;
+`spyro/where_linux.sh` dice dove è fermo il gioco.
 
 ## Registri dei dispositivi
 `mmio_calls.py` riscrive gli accessi ai registri audio e USB nel C tradotto. Trova da solo le funzioni che ne nominano
 l'indirizzo. Una funzione che riceve solo il puntatore va elencata in `MMIO_FUNCTIONS`: la build Linux si ferma con
 `[FAULT]` e la sua `sub_XXXXXXXX`.
 
-## Grafica sulla Vita: VitaGXM (deciso il 2026-12-27, dopo sola lettura del codice)
-[VitaGXM](https://github.com/hypnomalice/VitaGXM) 1.5.1 (commit `4ae7d6b`, MIT) invece di vitaGL, dietro `nv2a_backend.h`:
-comandi NV2A e SceGxm sono vicini, non serve emulare OpenGL, e la CPU è il collo di bottiglia atteso.
-Contro: ha pochi giorni; se delude si torna a vitaGL cambiando solo quel file. Gli shader derivano dai programmi del
-gioco: si compilano sulla console al primo uso (`libshacccg.suprx` necessario) e si salvano; non si distribuiscono.
-PMW2 resta su vitaGL.
+## Riferimento per la Vita: FIFA Street 2
+[fifa-street-2-xbox-vita](https://github.com/vitarchy/fifa-street-2-xbox-vita) (GPL-3.0, commit `6ca08de`; il suo runtime deriva da
+[DestroyAllHumans2-Vita](https://github.com/arielxflores/DestroyAllHumans2-Vita), MIT) è un altro gioco Xbox tradotto con
+xboxrecomp che gira su Vita. L'autore dichiara 57,7-60 FPS, a **500 MHz** con CapUnlocker. È la base per la parte Vita:
+- `vita/ext`: kernel, memoria, thread per Vita. Usa la nostra stessa maschera `& 0x0FFFFFFF`.
+- `pc/gpu`: comandi NV2A, vertex program e combiner verso vitaGL, con shader salvati.
+- `vita/tools/postgen.py`, registri in `r9`, clang con LTO e profilo: ciò che rende veloce il codice tradotto.
+- Da rifare per Spyro: indirizzi, funzioni riscritte a mano (`native.c`, `logic.c`, `d3d.c`), suono, profilo, memoria.
+- Il suo VPK contiene il codice tradotto del gioco: qui non si pubblica, si consegna solo al proprietario.
+
+**Grafica: vitaGL con il renderer di quel port**, già provato su Vita. VitaGXM (1.5.1, pochi giorni di vita, solo letto) era la
+prima scelta quando il renderer andava scritto da zero; resta l'alternativa se vitaGL risultasse il limite misurato.
 
 ## Prossimi passi
-1. Avviare Spyro su Linux: servono anche gli altri file del disco (`estrai_xbe.py --tutto`).
-2. **Prima del renderer Vita**, misurare il costo CPU per fotogramma. Se è troppo per 444 MHz, fermarsi e dirlo.
-3. Renderer VitaGXM (su PC è Direct3D 11: 2.521 righe e shader generati).
-4. Piattaforma Vita: memoria con kubridge, thread, file, audio, pad; poi il primo VPK.
+1. Dati del disco (`estrai_xbe.py --tutto`), poi arrivare al menu su Linux.
+2. Misurare il costo CPU per fotogramma. Se è troppo per la Vita, dirlo prima di proseguire.
+3. Portare Spyro sul runtime Vita di FIFA Street 2; primo VPK da provare sulla console.
 
 ## Licenze
 In questo repository non c'è codice di spyro-aht-pc: viene scaricato in `work/`. Ciò che ne deriverà (renderer, avvio)

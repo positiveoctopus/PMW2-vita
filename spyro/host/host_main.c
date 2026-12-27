@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <execinfo.h>
 #include <sys/mman.h>
 #include "recomp_types.h"
@@ -54,7 +55,13 @@ static uint32_t s_dbgprint_va;
 recomp_func_t recomp_lookup_manual(uint32_t va) { return s_dbgprint_va && va == s_dbgprint_va ? guest_dbgprint : 0; }
 void recomp_icall_fail_log(uint32_t va) { fprintf(stderr, "[ICALL] no function at 0x%08X\n", va); }
 void recomp_icall_not_code_log(uint32_t va) { static int n; if (n++ < 50) fprintf(stderr, "[ICALL] 0x%08X is not code\n", va); }
-void recomp_unimpl(const char *text, uint32_t va) { fprintf(stderr, "[UNIMPL] %s at 0x%08X\n", text, va); abort(); }
+void recomp_unimpl(const char *text, uint32_t va)
+{
+    /* cache flush before a GPU kick; interrupts off and on around one register: the runtime delivers them between calls */
+    if (!strcmp(text, "wbinvd") || !strcmp(text, "cli") || !strcmp(text, "sti")) return;
+    fprintf(stderr, "[UNIMPL] %s at 0x%08X\n", text, va);
+    abort();
+}
 
 static void on_fault(int sig, siginfo_t *si, void *ctx)
 {
@@ -87,6 +94,22 @@ static uint32_t find_import(const uint8_t *xbe, uint32_t ordinal)
     return 0;
 }
 
+/* D3D reads the GPU's progress at *(device + 0x30): tell the command executor where that is once the device exists.
+ * Device pointers: spyro-aht-pc's edition.h (Europe, USA). */
+extern void nv2a_pb_set_semaphore_target(uint32_t guest_va);
+static void *find_semaphore(void *device_ptr)
+{
+    for (;; usleep(500)) {
+        uint32_t dev = *(volatile uint32_t *)XBOX_PTR((uint32_t)(uintptr_t)device_ptr), sem;
+        if (dev < 0x10000u) continue;
+        sem = *(volatile uint32_t *)XBOX_PTR(dev + 0x30u);
+        if (sem < 0x80000000u || sem >= 0x84000000u || (sem & 3u)) continue;
+        nv2a_pb_set_semaphore_target(sem);
+        fprintf(stderr, "[host] D3D progress word at 0x%08X\n", sem);
+        return NULL;
+    }
+}
+
 int main(int argc, char **argv)
 {
     char path[4096];
@@ -107,6 +130,8 @@ int main(int argc, char **argv)
     /* what the PC port sets for the game (spyro-aht-pc/src/main.c) */
     setenv("RECOMP_AC97_READY", "1", 0); setenv("RECOMP_PB_EXEC", "1", 0); setenv("RECOMP_USB", "1", 0);
     setenv("RECOMP_VBLANK_WALLCLOCK", "1", 0); setenv("RECOMP_VBLANK", "paced", 0); setenv("RECOMP_HEAP_RECLAIM", "1", 0);
+    setenv("RECOMP_TITLE_KEVENTS", "1", 0);  /* its D3D builds its own events */
+    setenv("RECOMP_HEAP_MB", "2", 0);      /* Spyro asks for 45 of the 64 MB as contiguous memory, one block of 37 */
     setenv("RECOMP_POKE", "0xFE85A018:0xCCCCCC", 0);
     sa.sa_sigaction = on_fault; sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL);
@@ -128,6 +153,12 @@ int main(int argc, char **argv)
     mprotect((void *)((uintptr_t)XBOX_FOLD(0xFED08000u) + g_xbox_mem_offset), 0x1000, PROT_NONE);
     g_esp = XBOX_STACK_TOP;
     recomp_dispatch_init();
+    {
+        uint32_t entry = MEM32(0x10128) ^ 0xA8FC57ABu;
+        uint32_t device = entry == 0x0026E189u ? 0x002947A8u : entry == 0x0026D329u ? 0x00293908u : 0;
+        pthread_t t;
+        if (device) pthread_create(&t, NULL, find_semaphore, (void *)(uintptr_t)device);
+    }
     xbe_entry_point();
     fprintf(stderr, "the entry point returned\n");
     return 0;
