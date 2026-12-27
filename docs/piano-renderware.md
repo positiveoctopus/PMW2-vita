@@ -1,6 +1,6 @@
 # Piano: base comune per portare giochi RenderWare su PS Vita
 
-Stato: proposta, nessun codice scritto. Verifiche del 27 dicembre 2026.
+Stato: percorso A avviato, A2 superata in emulazione ([risultati](../rayman/README.md)). Percorso B non iniziato. Verifiche del 27 dicembre 2026.
 
 ## In breve
 
@@ -60,14 +60,14 @@ Il port PC compila il codice C del gioco e sostituisce in blocco il driver grafi
 | `ubisound/`, driver audio | circa 11.000 righe | Ricompilare, uscita su `sceAudioOut` |
 | Filmati con FFmpeg | piccola | Convertire in MP4 e usare `sceAvPlayer` |
 
-**Punto tecnico più delicato: gli indirizzi.** I dati del gioco contengono puntatori a 32 bit con gli indirizzi della PS2. Il port PC li tratta come distanze da una base, con passaggi propri su LLVM (`base32.py`, `irfix.py`). La Vita è a 32 bit, quindi le strutture mantengono la dimensione giusta, ma quegli indirizzi non saranno liberi: la stessa tecnica va adattata ad ARM. I passaggi sono scritti per macchine a 64 bit.
+**Punto tecnico più delicato: gli indirizzi.** I dati del gioco contengono puntatori a 32 bit con gli indirizzi della PS2. Il port PC li tratta come distanze da una base, con passaggi propri su LLVM (`base32.py`, `irfix.py`). La Vita è a 32 bit, quindi le strutture mantengono la dimensione giusta, ma quegli indirizzi non saranno liberi: serve una tecnica simile. I passaggi del port sono scritti per macchine a 64 bit; per ARM ne abbiamo scritto uno più semplice, `rayman/llvm/Guest32.cpp`.
 
 **Licenza.** Nessuno dei due repository dichiara una licenza. Prima di pubblicare un port derivato serve il permesso dell'autore. Il suo README è critico verso l'uso dell'IA: va detto apertamente come si lavora.
 
 ### Fasi
 
-1. **A1 – Port PC su Linux.** Compilarlo e avviarlo con la copia dell'utente. *Decisione:* se non parte, il percorso si ferma.
-2. **A2 – Prova ARM.** Un livello di memoria e una decina di file del gioco compilati per Vita, con test sugli indirizzi. *Decisione:* se la tecnica non regge, si valuta la correzione dei puntatori al caricamento.
+1. **A1 – Port PC su Linux.** Compilarlo e avviarlo con la copia dell'utente. *Decisione:* se non parte, il percorso si ferma. **Stato:** compilato; senza il gioco si ferma con un messaggio chiaro, come previsto. Resta da avviarlo con la copia dell'utente.
+2. **A2 – Prova ARM.** Un livello di memoria e una decina di file del gioco compilati per Vita, con test sugli indirizzi. *Decisione:* se la tecnica non regge, si valuta la correzione dei puntatori al caricamento. **Stato:** la tecnica regge: 210 file su 210 compilati, 2.432 funzioni verificate su 3.231, nessuna differenza non spiegata. Manca la prova su console.
 3. **A3 – Avvio su Vita senza grafica.** Caricamento dei dati e ciclo di gioco, con diario su file.
 4. **A4 – Grafica.** Menu, poi primo livello, con shader precompilati.
 5. **A5 – Audio, comandi, salvataggi, filmati.**
@@ -202,8 +202,8 @@ Un titolo con la **stessa versione** di RenderWare. È la vera prova che la base
 
 ## Prossimi passi
 
-1. Compilare il port PC di Rayman 2 Revolution su Linux (A1). La compilazione non richiede il gioco; l'avvio sì.
-2. Fare la prova ARM sugli indirizzi (A2).
+1. Eseguire `raytest.vpk` su una Vita: conferma il codice ARM e dà la prima misura di tempo.
+2. Avviare il port PC con la copia dell'utente e misurare quanta CPU usa la logica di gioco in un livello pesante. Va fatto prima di A3: se non rientra nei core della Vita, il percorso si ferma.
 3. Chiedere all'autore il permesso per un port Vita.
 4. Solo dopo, scrivere lo scanner e provarlo su Obscure (percorso B).
 
