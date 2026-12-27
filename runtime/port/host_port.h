@@ -18,10 +18,10 @@
 typedef struct { const HostShim *shims; const size_t *count; } HostShimTable;
 
 extern const HostShim host_port_kernel32_shims[], host_port_files_shims[], host_port_user32_shims[],
-    host_port_system_shims[], host_port_d3d9_shims[], host_port_pmw2_shims[], host_port_dinput8_shims[],
+    host_port_system_shims[], host_port_d3d9_shims[], host_port_d3d8_shims[], host_port_game_shims[], host_port_media_shims[], host_port_dinput8_shims[],
     host_port_net_shims[];
 extern const size_t host_port_kernel32_shim_count, host_port_files_shim_count, host_port_user32_shim_count,
-    host_port_system_shim_count, host_port_d3d9_shim_count, host_port_pmw2_shim_count,
+    host_port_system_shim_count, host_port_d3d9_shim_count, host_port_d3d8_shim_count, host_port_game_shim_count, host_port_media_shim_count,
     host_port_dinput8_shim_count, host_port_net_shim_count;
 
 void     host_port_set_last_error(uint32_t e);
@@ -47,7 +47,7 @@ int  host_port_files_close(uint32_t h);
  * chemin de l'hôte. */
 void host_port_map_path(const char *win, char *host, size_t size);
 /* Dossiers Windows vus par le jeu. */
-#define PORT_GAME_DIR "C:\\Program Files\\Hip Games\\Pac-Man World 2"
+/* PORT_GAME_DIR: runtime/common/game.h */
 #define PORT_DOCS_DIR "C:\\Documents"
 
 /* Pile hôte des threads du jeu et du thread des minuteurs (le thread principal du jeu

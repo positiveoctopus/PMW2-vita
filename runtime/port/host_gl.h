@@ -9,6 +9,12 @@
 #include <vitaGL.h>
 #define HOST_DEPTH_RANGE(a, b) glDepthRangef((a), (b))
 #define HOST_CLEAR_DEPTH(z)    glClearDepthf(z)
+#elif defined(__linux__)                 /* Linux test build: OSMesa exports the functions directly */
+#define GL_GLEXT_PROTOTYPES
+#include <GL/gl.h>
+#include <GL/glext.h>
+#define HOST_DEPTH_RANGE(a, b) glDepthRange((a), (b))
+#define HOST_CLEAR_DEPTH(z)    glClearDepth(z)
 #else
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

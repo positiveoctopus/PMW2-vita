@@ -8,6 +8,7 @@
  * Graphics: host_os_gfx_init is provided by runtime/linux/host_gfx_linux.c (EGL, headless). */
 #define _GNU_SOURCE
 #include "host_os.h"
+#include "game.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -138,7 +139,7 @@ void host_os_log_write(const char *s, size_t n) {
 const char *host_os_data_dir(void) {
     static char dir[1024];
     if (!dir[0]) {
-        snprintf(dir, sizeof dir, "%s", env_or("PMW2_DATA", "work/linux_data"));
+        snprintf(dir, sizeof dir, "%s", env_or("PMW2_DATA", GAME_LINUX_DATA));
         mkdir(dir, 0777);
     }
     return dir;
@@ -211,8 +212,8 @@ void host_os_run_big_thread(void (*fn)(void), uint32_t stack_bytes) {
     pthread_attr_destroy(&a);
     pthread_join(th, NULL);
 }
-const char *host_os_exe_file(void) { return env_or("PMW2_EXE", "work/PMW2_flat.exe"); }
-const char *host_os_game_dir(void) { return env_or("PMW2_GAME", "game/data"); }
+const char *host_os_exe_file(void) { return env_or("PMW2_EXE", GAME_LINUX_IMAGE); }
+const char *host_os_game_dir(void) { return env_or("PMW2_GAME", GAME_LINUX_DIR); }
 const char *host_os_save_dir(void) {
     static char p[1024];
     host_os_data_path("save", p, sizeof p);

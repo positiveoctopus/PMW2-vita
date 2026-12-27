@@ -21,39 +21,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "game.h"
 #include "recomp_types.h"
 #include "host_dispatch.h"
 
-/* ---- Plan de la mémoire du jeu (adresses du jeu) ----
- * Image de PES5.exe : 0x00400000..0x03C1B108 (56 Mo, dont 49 Mo de données non
- * initialisées). Mesuré sur un match complet : tas 41 Mo au plus, VirtualAlloc et
- * piles 5,2 Mo (docs/portage-vita.md). */
+/* ---- Plan de la mémoire du jeu (adresses du jeu) : GUEST_IMAGE_BASE, GUEST_HEAP_LO... dans game.h ---- */
 #define GUEST_NULL_GUARD  0x00010000u  /* 64 Ko non engagés : un déréférencement de NULL plante net */
-#define GUEST_IMAGE_BASE  0x00400000u  /* ImageBase de PES5.exe (pas de relocations) */
-#if 1
-/* PMW2 (Vita and the Linux test build alike): flattened image 0x00400000..0x01108000 (13 MB, of which 9.8 MB
- * .brick zero-filled data; patch.dll at 0x01100000, see tools/pmw2/flatten.py). 148 MB in all. */
-#define GUEST_SPAN        0x09400000u
-#define GUEST_HEAP_LO     0x01200000u  /* heap: 110 MB (incl. the 25 MB pool patch.dll's init takes) */
-#define GUEST_HEAP_HI     0x08000000u
-#define GUEST_VMEM_LO     0x08000000u  /* VirtualAlloc and game thread stacks: 16 MB */
-#define GUEST_VMEM_HI     0x09000000u
-#define GUEST_STACK_LO    0x09000000u  /* main thread stack: 1 MB */
-#define GUEST_STACK_HI    0x09100000u
-#define GUEST_TEB         0x09200000u  /* fake TEB (fs:) */
-#define GUEST_PEB         0x09201000u
-#else
-/* PC : 512 Mo réservés (large marge pour le développement) */
-#define GUEST_SPAN        0x20000000u
-#define GUEST_HEAP_LO     0x04000000u  /* tas : 320 Mo */
-#define GUEST_HEAP_HI     0x18000000u
-#define GUEST_VMEM_LO     0x18000000u  /* VirtualAlloc et piles des threads : 64 Mo */
-#define GUEST_VMEM_HI     0x1C000000u
-#define GUEST_STACK_LO    0x1C000000u  /* pile du thread principal : 1 Mo */
-#define GUEST_STACK_HI    0x1C100000u
-#define GUEST_TEB         0x1C200000u  /* faux TEB (fs:) */
-#define GUEST_PEB         0x1C201000u
-#endif
 #define SYNTH_BASE        0xFE000000u  /* adresses synthétiques des fonctions importées */
 
 /* ---- Conversions et accès ---- */
@@ -129,9 +102,7 @@ uint32_t host_synth_for_name(const char *name);
 extern char g_host_exe_path[];
 extern char g_host_game_dir[];
 
-/* ---- Point d'arrivée du jalon : WinMain ---- */
-#define PES5_WINMAIN_VA 0x005556C0u   /* PMW2 WinMain */
-#define PMW2_PATCH_INIT 0x01101970u   /* patch.dll: the game's 25 MB memory pool (tools/pmw2/flatten.py) */
+/* ---- WinMain (GAME_WINMAIN_VA in game.h, when the pack gives it) ---- */
 void host_winmain_hook(void);
 
 #endif

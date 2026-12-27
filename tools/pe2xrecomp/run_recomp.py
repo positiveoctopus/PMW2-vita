@@ -11,6 +11,7 @@ Exemples :
 Les options après le dossier de désassemblage sont celles de `py -m tools.recomp`
 (voir tools/research/xboxrecomp/tools/recomp/__main__.py).
 """
+import os
 import sys
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def main() -> int:
     # Le contrôle « données du désassemblage = ce binaire » lit un en-tête XBE : on le saute,
     # l'adaptateur garantissant déjà que tout vient du même PE.
     sys.argv = ["tools.recomp", pe_path, "--disasm-dir", disasm_dir, "--skip-binary-check",
-                "--game-name", "Pac-Man World 2"] + extra
+                "--game-name", os.environ.get("GAME_TITLE", "Pac-Man World 2")] + extra
     recomp_main.main()
     return 0
 

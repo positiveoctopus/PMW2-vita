@@ -9,14 +9,20 @@
 #include <strings.h>
 
 static int s_trace;
+const char *host_dsound_ordinal_name(uint32_t ord);   /* host_port_media.c */
 
 static const HostShimTable s_tables[] = {
     {host_port_kernel32_shims, &host_port_kernel32_shim_count},
     {host_port_files_shims, &host_port_files_shim_count},
     {host_port_user32_shims, &host_port_user32_shim_count},
     {host_port_system_shims, &host_port_system_shim_count},
+#ifdef GAME_RENDER_D3D8
+    {host_port_d3d8_shims, &host_port_d3d8_shim_count},
+#else
     {host_port_d3d9_shims, &host_port_d3d9_shim_count},
-    {host_port_pmw2_shims, &host_port_pmw2_shim_count},
+#endif
+    {host_port_game_shims, &host_port_game_shim_count},
+    {host_port_media_shims, &host_port_media_shim_count},
     {host_port_dinput8_shims, &host_port_dinput8_shim_count},
     {host_port_net_shims, &host_port_net_shim_count},
 };
@@ -58,6 +64,7 @@ recomp_func_t recomp_lookup_kernel(uint32_t va) {
     return s_imp[i].fn ? s_imp[i].fn : unimplemented_import;
 }
 
+#ifdef GAME_PMW2
 /* patch.dll's own imports (its IAT, relocated into the image): table generated from the user's patch.dll by
  * tools/pmw2/gen_patch_imports.py. */
 typedef struct { uint32_t slot; const char *dll, *name; } PatchImport;
@@ -72,6 +79,8 @@ void host_patch_imports_install(void) {
     }
     host_log("patch.dll imports : %u, %u implemented", g_patch_import_count, implemented);
 }
+
+#endif
 
 const char *host_current_import_name(void) { return s_imp[s_cur_import].name; }
 
@@ -132,7 +141,11 @@ void host_imports_install(uint32_t base) {
             char ord[16];
             const char *name;
             if (thunk & 0x80000000u) {
-                const char *known = strcasecmp(dll, "WS2_32.dll") == 0 ? host_ws2_ordinal_name(thunk & 0xFFFFu) : NULL;
+                const char *known = NULL;
+                if (strcasecmp(dll, "WS2_32.dll") == 0 || strcasecmp(dll, "WSOCK32.dll") == 0)
+                    known = host_ws2_ordinal_name(thunk & 0xFFFFu);
+                else if (strcasecmp(dll, "DSOUND.dll") == 0)
+                    known = host_dsound_ordinal_name(thunk & 0xFFFFu);
                 snprintf(ord, sizeof ord, "#%u", thunk & 0xFFFFu);
                 name = known ? known : ord;
             } else {

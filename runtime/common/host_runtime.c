@@ -182,7 +182,10 @@ recomp_func_t recomp_lookup(uint32_t va) {
 }
 
 recomp_func_t recomp_lookup_manual(uint32_t va) {
-    if (va == PES5_WINMAIN_VA) return host_winmain_hook;
+#ifdef GAME_WINMAIN_VA
+    if (va == GAME_WINMAIN_VA) return host_winmain_hook;
+#endif
+    (void)va;
     return NULL;
 }
 

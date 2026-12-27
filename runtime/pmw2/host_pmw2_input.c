@@ -35,7 +35,7 @@ static int s_trace_input;
 static uint16_t s_previous_buttons;
 static uint32_t s_jump_frame = UINT32_MAX, s_jump_sample;
 
-uint32_t pmw2_jump_sample(uint32_t frame) { return s_jump_frame == frame ? s_jump_sample : 0; }
+uint32_t host_game_jump_sample(uint32_t frame) { return s_jump_frame == frame ? s_jump_sample : 0; }
 
 void sub_00442E00_guest(void);
 void sub_0055B070_guest(void);
@@ -99,7 +99,7 @@ static float stick(int16_t v) {
 }
 
 /* keys: 256 DIK states (0/1); *dx, *dy: whole mouse units since the last call; buttons: 4 mouse buttons */
-void pmw2_virtual_input(uint8_t keys[256], int32_t *dx, int32_t *dy, uint8_t buttons[4]) {
+void host_game_virtual_input(uint8_t keys[256], int32_t *dx, int32_t *dy, uint8_t buttons[4]) {
     if (!s_init) init();
     HostPad p;
     uint16_t pressed = 0;

@@ -10,6 +10,10 @@ The x86 code of `PMW2.exe` (together with `patch.dll`) is translated to C (`xbox
 
 ---
 
+## Altri giochi
+`spyro/`: inizio del port di *Spyro: A Hero's Tail* (Xbox), vedi [spyro/README.md](spyro/README.md).
+`tools/port/`: valutare un gioco Windows (`scan.py`), prepararlo (`new_game.py`) e compilarlo (`build.py`).
+
 ## Target Hardware & Performance Goals
 
 * **Performance target:** Locked 30 FPS (vblank)

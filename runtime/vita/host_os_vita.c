@@ -4,6 +4,7 @@
  *   ux0:data/pmw2/save/         : the game's "Documents" (settings, saves)
  *   ux0:data/pmw2/journal.txt   : runtime log */
 #include "host_os.h"
+#include "game.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +17,7 @@
 #include <psp2/io/dirent.h>
 #include <psp2/rtc.h>
 
-#define DATA_DIR "ux0:data/pmw2"
+#define DATA_DIR GAME_VITA_DIR
 
 /* ---- Verrous ---- */
 struct HostLock { SceKernelLwMutexWork work; };
@@ -334,9 +335,9 @@ int host_os_key_down(uint32_t dik) { (void)dik; return 0; }
 
 const char *host_os_exe_file(void) {
     SceIoStat st;
-    if (sceIoGetstat(DATA_DIR "/PMW2_flat.exe", &st) >= 0)
-        return DATA_DIR "/PMW2_flat.exe";
-    return "app0:PMW2_flat.exe";
+    if (sceIoGetstat(DATA_DIR "/" GAME_IMAGE, &st) >= 0)
+        return DATA_DIR "/" GAME_IMAGE;
+    return "app0:" GAME_IMAGE;
 }
 const char *host_os_game_dir(void) { return DATA_DIR; }
 const char *host_os_save_dir(void) {

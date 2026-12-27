@@ -2,3 +2,4 @@ __pycache__/
 work/
 game/*
 !game/LEGGIMI.txt
+games/demo*/

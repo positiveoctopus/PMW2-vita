@@ -1580,7 +1580,7 @@ typedef struct { CmdHdr h; uint32_t state, count, rects, flags, color, stencil; 
 typedef struct { CmdHdr h; int32_t i; } CmdRelTex;
 typedef struct { CmdHdr h; uint32_t address; } CmdFreeVertex;
 typedef struct { CmdHdr h; uint32_t frame, jump_sample; } CmdPresent;
-uint32_t pmw2_jump_sample(uint32_t frame);
+uint32_t host_game_jump_sample(uint32_t frame);
 typedef struct { CmdHdr h; int32_t i; D3DRes r; uint32_t off[6 * D3D_MAX_LEVELS]; } CmdTex;
 static uint32_t s_tex_sent[D3D_MAX_RES], s_tex_obj[D3D_MAX_RES];   /* game side: texture version already sent */
 enum { BUFFER_COPIES = 64 };
@@ -2309,7 +2309,7 @@ void d3d_gl_present(uint32_t frame) {
         s_borrowed_bytes = g_d3d_vertex_rotation_bytes = 0;
         g_d3d_vertex_rotations = 0;
     }
-    CmdPresent c = {{CMD_PRESENT, 0}, frame, pmw2_jump_sample(frame)};
+    CmdPresent c = {{CMD_PRESENT, 0}, frame, host_game_jump_sample(frame)};
     uint32_t o = arena_reserve(CMD_PRESENT, sizeof c - sizeof(CmdHdr));
     c.h.size = ((CmdHdr *)(s_arena[s_rec].buf + o))->size;
     memcpy(s_arena[s_rec].buf + o, &c, sizeof c);

@@ -49,6 +49,8 @@ def pe_analysis(pe_path: str) -> dict:
     SPLIT = {".sforce": [(".text", 0x1000, 0x247000, 0x60000020),
                          (".rdata", 0x247000, 0x263000, 0x40000040),
                          (".data", 0x263000, None, 0xC0000040)]}
+    if pe.FILE_HEADER.TimeDateStamp != 0x306BA06D:   # these boundaries are PMW2.exe's, not every StarForce game's
+        SPLIT = {}
     for s in pe.sections:
         name = s.Name.rstrip(b"\x00").decode("latin-1")
         if name in SPLIT:

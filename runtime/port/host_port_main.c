@@ -10,8 +10,12 @@
 #include "host_pad.h"
 
 void xbe_entry_point(void);
-void sub_005556C0(void);   /* PMW2 WinMain */
+#ifdef GAME_WINMAIN
+void GAME_WINMAIN(void);
+#endif
+#ifdef GAME_PMW2
 void host_patch_imports_install(void);
+#endif
 void host_port_system_init(void);
 void host_port_settings_prepare(void);
 void host_dispatch_build(void);
@@ -44,13 +48,24 @@ static void load_image(void) {
         host_fatal("l'image (%u octets) déborde sur le tas du jeu : revoir le plan mémoire de host.h", RD32(opt + 56));
 
     memcpy(G2H(GUEST_IMAGE_BASE), raw, RD32(opt + 60));
+#ifndef GAME_PMW2
+    int code_seen = 0;
+#endif
     uint32_t nsec = RD16(nt + 6), sec = opt + RD16(nt + 20);
     for (uint32_t i = 0; i < nsec; i++, sec += 40) {
         uint32_t vsize = RD32(sec + 8), va = GUEST_IMAGE_BASE + RD32(sec + 12);
         uint32_t n = RD32(sec + 16), from = RD32(sec + 20);
         if (vsize && n > vsize) n = vsize;
         memcpy(G2H(va), raw + from, n);
+#ifdef GAME_PMW2
         if (memcmp(raw + sec, ".text", 6) == 0) { g_xbox_code_lo = va; g_xbox_code_hi = va + vsize; }
+#else
+        if (RD32(sec + 36) & 0x20000000u) {                  /* executable: a game can have several code sections */
+            if (!code_seen || va < g_xbox_code_lo) g_xbox_code_lo = va;
+            if (!code_seen || va + vsize > g_xbox_code_hi) g_xbox_code_hi = va + vsize;
+            code_seen = 1;
+        }
+#endif
         host_log("  section %-8.8s 0x%08X  %8u octets", (const char *)raw + sec, va, vsize);
     }
     host_log("Image chargée : %s (point d'entrée 0x%08X)", path, GUEST_IMAGE_BASE + RD32(opt + 16));
@@ -75,6 +90,7 @@ static void setup_thread(void) {
     MEM32(g_esp) = 0;
 }
 
+#ifdef GAME_WINMAIN
 void host_winmain_hook(void) {
     uint32_t hinst = ARG(0), prev = ARG(1), cmd = ARG(2), show = ARG(3);
     host_log("\n=== ÉTAPE 1 ATTEINTE : WinMain(hInstance=0x%08X, hPrev=%u, lpCmdLine=\"%s\", nShowCmd=%u) ===",
@@ -88,8 +104,9 @@ void host_winmain_hook(void) {
         host_os_exit(0);
     }
     host_log("Entrée dans le vrai WinMain traduit...");
-    sub_005556C0();
+    GAME_WINMAIN();
 }
+#endif
 
 static void game_main(void) {
     load_image();
@@ -99,12 +116,15 @@ static void game_main(void) {
     host_port_files_init();
     host_port_system_init();
     host_imports_install(GUEST_IMAGE_BASE);
+#ifdef GAME_PMW2
     host_patch_imports_install();
+#endif
     host_port_user32_init();
     host_pad_init();
     setup_thread();
     host_port_thread_register(0);
     host_port_watchdog_start();
+#ifdef GAME_PMW2
     {   /* settings.cfg (written by the PC game's setup tool): without it the game skips its [display] section.
          * Created with the graphics detail at its lowest (setup: "Dettaglio grafico" = low) for the Vita's CPU;
          * an existing file (copied from the PC, or edited) is kept as it is. */
@@ -119,6 +139,7 @@ static void game_main(void) {
     }
     host_log("patch.dll init (memory pool)...");
     host_call_guest(PMW2_PATCH_INIT, 0, NULL);
+#endif
     host_log("Lancement du point d'entrée traduit...\n");
     xbe_entry_point();
     host_log("Le point d'entrée est revenu (eax=0x%08X)", g_eax);
@@ -168,7 +189,7 @@ static void bench_tls(void) {
 }
 
 int host_port_main(void) {
-    host_log("Pac-Man World 2, couche portable sur %s : runtime du %s %s", PLATFORM, __DATE__, __TIME__);
+    host_log("%s, couche portable sur %s : runtime du %s %s", GAME_TITLE, PLATFORM, __DATE__, __TIME__);
     check_tls();
     bench_tls();
     void *mem = host_os_alloc_guest(GUEST_SPAN);

@@ -55,7 +55,7 @@ def main() -> int:
         stats_only=False,
         verbose=verbose,
         force=True,
-        extra_sections=[s for s in (".patch",) if any(x["name"] == s for x in an["sections"])],
+        extra_sections=[s["name"] for s in an["sections"] if s["executable"] and s["name"] != ".text"],
         seed_functions=seeds,
         observed_seeds=set(seeds),
         skip_library_immediates=False,

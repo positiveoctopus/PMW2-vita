@@ -15,7 +15,7 @@ static const char *port_strcasestr(const char *h, const char *n) {   /* not in n
     return NULL;
 }
 
-char g_host_exe_path[260] = PORT_GAME_DIR "\\PMW2.exe";
+char g_host_exe_path[260] = PORT_GAME_DIR "\\" GAME_EXE;
 char g_host_game_dir[260] = PORT_GAME_DIR;
 
 #define S(p) ((char *)G2H(p))      /* adresse du jeu non nulle -> chaîne de l'hôte */
@@ -1428,7 +1428,7 @@ void host_port_kernel32_init(void) {
     s_guest_chatty_log = host_os_stat(path, NULL, NULL) == 0;
     s_misc_lock = host_lock_create();
     host_os_wake_init();
-    s_cmdline = host_strdup("\"PMW2.exe\"");
+    s_cmdline = host_strdup("\"" GAME_EXE "\"");
     s_env_a = host_alloc(2, 1);
     s_env_w = host_alloc(4, 1);
 }

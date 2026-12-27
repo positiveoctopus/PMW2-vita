@@ -1,0 +1,1019 @@
+diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
+index 7746ae3..e97e21d 100644
+--- a/src/apu/apu_core.c
++++ b/src/apu/apu_core.c
+@@ -92,6 +92,9 @@ static inline uint32_t apu_mapped_ram(void)
+ uint8_t *mcpx_apu_phys(uint64_t addr)
+ {
+     uint32_t a = (uint32_t)addr & 0x0FFFFFFFu;
++#ifdef XBOX_COMPACT_WINDOW
++    return g_apu_ram_ptr + (a & 0x03FFFFFFu);
++#endif
+     /* RAM above the window's 64 MB. On a 128 MB layout (a devkit) most of
+      * the heap sits above 0x04000000, and so do the sound buffers a title
+      * malloc()s and hands to DirectSound as plain pointers, which
+diff --git a/src/apu/apu_vp.c b/src/apu/apu_vp.c
+index d134e37..0027678 100644
+--- a/src/apu/apu_vp.c
++++ b/src/apu/apu_vp.c
+@@ -1243,7 +1243,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
+                                 extern const volatile uint8_t *xbox_ContiguousPageMap(void);
+                                 uint32_t pa = (uint32_t)get_data_ptr(d->regs[NV_PAPU_VPSGEADDR], 0xFFFFFFFF,
+                                                                      ba + block_index * (uint32_t)block_size) & 0x0FFFFFFFu;
+-                                const uint8_t *w = g_apu_ram_ptr + 0x80000000u + pa;
++                                const uint8_t *w = mcpx_apu_phys(pa);
+                                 fprintf(stderr, "[ADPCM]   pa %08X named %u contig %u; window: %02X %02X %02X %02X %02X %02X %02X %02X\n",
+                                         pa, pa < (64u << 20) ? xbox_PhysRamNameMap()[pa >> 12] : 9,
+                                         pa < (64u << 20) ? xbox_ContiguousPageMap()[pa >> 12] : 9,
+diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
+index 2c96333..a3c7073 100644
+--- a/src/kernel/kernel_bridge.c
++++ b/src/kernel/kernel_bridge.c
+@@ -65,10 +65,10 @@ int  xbox_worker_stack_alloc(void);
+ recomp_func_t recomp_lookup_manual(uint32_t xbox_va);
+ 
+ /* Memory access - same as recomp_types.h MEM32 but without the #define guard */
+-#define BRIDGE_MEM32(addr) (*(volatile uint32_t *)((uintptr_t)(addr) + g_xbox_mem_offset))
++#define BRIDGE_MEM32(addr) (*(volatile uint32_t *)((uintptr_t)XBOX_FOLD(addr) + g_xbox_mem_offset))
+ 
+ /* Translate Xbox VA to native pointer (NULL-safe: 0 → NULL) */
+-#define XBOX_TO_NATIVE(va) ((va) ? (void*)((uintptr_t)(va) + g_xbox_mem_offset) : NULL)
++#define XBOX_TO_NATIVE(va) ((va) ? (void*)((uintptr_t)XBOX_FOLD(va) + g_xbox_mem_offset) : NULL)
+ 
+ /* ── Guest buffers the host is about to touch ───────────
+  *
+@@ -144,8 +144,8 @@ static int bridge_buf_ok(uint32_t va, uint32_t bytes, const char *export_name)
+  * it with the expected structures.
+  */
+ 
+-#define BRIDGE_MEM16(addr) (*(volatile uint16_t *)((uintptr_t)(addr) + g_xbox_mem_offset))
+-#define BRIDGE_MEM8(addr)  (*(volatile uint8_t  *)((uintptr_t)(addr) + g_xbox_mem_offset))
++#define BRIDGE_MEM16(addr) (*(volatile uint16_t *)((uintptr_t)XBOX_FOLD(addr) + g_xbox_mem_offset))
++#define BRIDGE_MEM8(addr)  (*(volatile uint8_t  *)((uintptr_t)XBOX_FOLD(addr) + g_xbox_mem_offset))
+ 
+ /**
+  * Get the Xbox VA of data for a kernel DATA export ordinal.
+@@ -317,19 +317,19 @@ static void kernel_data_init(void)
+     BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_IO_DEVICE_TYPE) = 0;
+ 
+     /* XboxHDKey (ordinal 323) - 16 bytes of zeros (no key) */
+-    memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_HD_KEY) + g_xbox_mem_offset), 0, 16);
++    memset((void*)((uintptr_t)XBOX_FOLD(XBOX_KERNEL_DATA_BASE + KDATA_HD_KEY) + g_xbox_mem_offset), 0, 16);
+ 
+     /* XboxSignatureKey (ordinal 325) - 16 bytes of zeros */
+-    memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_SIGNATURE_KEY) + g_xbox_mem_offset), 0, 16);
++    memset((void*)((uintptr_t)XBOX_FOLD(XBOX_KERNEL_DATA_BASE + KDATA_SIGNATURE_KEY) + g_xbox_mem_offset), 0, 16);
+ 
+     /* XboxLANKey (ordinals 326, 355) - 16 bytes of zeros */
+-    memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_LAN_KEY) + g_xbox_mem_offset), 0, 16);
++    memset((void*)((uintptr_t)XBOX_FOLD(XBOX_KERNEL_DATA_BASE + KDATA_LAN_KEY) + g_xbox_mem_offset), 0, 16);
+ 
+     /* XboxAlternateSignatureKeys (ordinals 327, 356) - 256 bytes of zeros */
+-    memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_ALT_SIGNATURE_KEYS) + g_xbox_mem_offset), 0, 256);
++    memset((void*)((uintptr_t)XBOX_FOLD(XBOX_KERNEL_DATA_BASE + KDATA_ALT_SIGNATURE_KEYS) + g_xbox_mem_offset), 0, 256);
+ 
+     /* XePublicKeyData (ordinal 357) - 284 bytes of zeros */
+-    memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_XE_PUBLIC_KEY) + g_xbox_mem_offset), 0, 284);
++    memset((void*)((uintptr_t)XBOX_FOLD(XBOX_KERNEL_DATA_BASE + KDATA_XE_PUBLIC_KEY) + g_xbox_mem_offset), 0, 284);
+ 
+     /* HAL disk identity strings (ordinals 41/42). The exported symbol is an
+      * XBOX_ANSI_STRING whose Buffer must be an Xbox VA the title can deref --
+@@ -1049,7 +1049,7 @@ static void bridge_MmAllocateSystemMemory(void)
+     }
+     xbox_va = xbox_HeapAlloc(size, 4096);
+     if (xbox_va)
+-        memset((void *)((uintptr_t)xbox_va + g_xbox_mem_offset), 0, size);
++        memset((void *)((uintptr_t)XBOX_FOLD(xbox_va) + g_xbox_mem_offset), 0, size);
+     else
+         fprintf(stderr, "  [KERNEL] MmAllocateSystemMemory: %u bytes REFUSED\n",
+                 size);
+@@ -1093,7 +1093,7 @@ static void bridge_MmAllocateContiguousMemoryEx(void)
+          * pool headers and free-list roots are assumed clear, so whatever the
+          * backing view happened to contain shows up later as structures that
+          * are "allocated" but full of garbage. */
+-        memset((void *)((uintptr_t)xbox_va + g_xbox_mem_offset), 0, size);
++        memset((void *)((uintptr_t)XBOX_FOLD(xbox_va) + g_xbox_mem_offset), 0, size);
+         /* Keep the arena from handing the same pages to someone else. */
+         xbox_ContiguousClaim(xbox_va, size);
+ 
+@@ -1743,7 +1743,7 @@ static void bridge_ExQueryNonVolatileSetting(void)
+     NTSTATUS st = xbox_ExQueryNonVolatileSetting(
+         value_index,
+         type_va   ? (PULONG)&BRIDGE_MEM32(type_va)   : NULL,
+-        value_va  ? (PVOID)((uintptr_t)value_va + g_xbox_mem_offset) : NULL,
++        value_va  ? (PVOID)((uintptr_t)XBOX_FOLD(value_va) + g_xbox_mem_offset) : NULL,
+         value_length,
+         result_va ? (PULONG)&BRIDGE_MEM32(result_va) : NULL);
+ 
+@@ -8227,7 +8227,7 @@ static void bridge_IoAllocateIrp(void)
+     (void)charge_quota;
+     va = xbox_HeapAlloc(total, 16);
+     if (va)
+-        memset((void *)((uintptr_t)va + g_xbox_mem_offset), 0, total);
++        memset((void *)((uintptr_t)XBOX_FOLD(va) + g_xbox_mem_offset), 0, total);
+     else
+         fprintf(stderr, "  [KERNEL] IoAllocateIrp: %u bytes REFUSED\n", total);
+     g_eax = va;
+@@ -8859,7 +8859,7 @@ static void bridge_MmDbgAllocateMemory(void)
+     }
+     va = xbox_HeapAlloc(size, 16);
+     if (va)
+-        memset((void *)((uintptr_t)va + g_xbox_mem_offset), 0, size);
++        memset((void *)((uintptr_t)XBOX_FOLD(va) + g_xbox_mem_offset), 0, size);
+     g_eax = va;
+ }
+ 
+@@ -11088,7 +11088,7 @@ void xbox_kernel_bridge_init(void)
+     /* The thunk table lives in .rdata which is marked PAGE_READONLY.
+      * Temporarily make it writable so we can patch the ordinals. */
+     VirtualProtect(
+-        (LPVOID)((uintptr_t)g_thunk_table_base + g_xbox_mem_offset),
++        (LPVOID)((uintptr_t)XBOX_FOLD(g_thunk_table_base) + g_xbox_mem_offset),
+         g_thunk_table_count * 4,
+         PAGE_READWRITE,
+         &old_protect
+@@ -11166,7 +11166,7 @@ void xbox_kernel_bridge_init(void)
+         DWORD scan_protect;
+         uint32_t low = g_thunk_table_base - LOOKBEHIND * 4;
+ 
+-        VirtualProtect((LPVOID)((uintptr_t)low + g_xbox_mem_offset),
++        VirtualProtect((LPVOID)((uintptr_t)XBOX_FOLD(low) + g_xbox_mem_offset),
+                        LOOKBEHIND * 4, PAGE_READWRITE, &scan_protect);
+ 
+         for (i = 1; i <= LOOKBEHIND; i++) {
+@@ -11195,13 +11195,13 @@ void xbox_kernel_bridge_init(void)
+                     va, g_slot_ordinals[slot], slot);
+         }
+ 
+-        VirtualProtect((LPVOID)((uintptr_t)low + g_xbox_mem_offset),
++        VirtualProtect((LPVOID)((uintptr_t)XBOX_FOLD(low) + g_xbox_mem_offset),
+                        LOOKBEHIND * 4, scan_protect, &scan_protect);
+     }
+ 
+     /* Restore original protection */
+     VirtualProtect(
+-        (LPVOID)((uintptr_t)g_thunk_table_base + g_xbox_mem_offset),
++        (LPVOID)((uintptr_t)XBOX_FOLD(g_thunk_table_base) + g_xbox_mem_offset),
+         g_thunk_table_count * 4,
+         old_protect,
+         &old_protect
+diff --git a/src/kernel/kernel_rtl.c b/src/kernel/kernel_rtl.c
+index 28066a7..1ca52f1 100644
+--- a/src/kernel/kernel_rtl.c
++++ b/src/kernel/kernel_rtl.c
+@@ -339,7 +339,7 @@ static void xbox_guest_backtrace(int depth)
+     if (!sp || !g_xbox_code_hi)
+         return;
+     for (i = 0; i < 256 && shown < depth; i++) {
+-        uint32_t word = *(const uint32_t *)((uintptr_t)(sp + i * 4)
++        uint32_t word = *(const uint32_t *)((uintptr_t)XBOX_FOLD(sp + i * 4)
+                                             + g_xbox_mem_offset);
+         if (word >= g_xbox_code_lo && word < g_xbox_code_hi) {
+             fprintf(stderr, "  [CS]     guest 0x%08X\n", word);
+@@ -374,7 +374,7 @@ static int xbox_crt_lock_index(uint32_t guest_va)
+     if (!g_crt_lock_table)
+         return -1;
+     for (i = 0; i < g_crt_lock_count; i++) {
+-        uint32_t slot = *(const uint32_t *)((uintptr_t)(g_crt_lock_table + i * 8)
++        uint32_t slot = *(const uint32_t *)((uintptr_t)XBOX_FOLD(g_crt_lock_table + i * 8)
+                                             + g_xbox_mem_offset);
+         if (slot == guest_va)
+             return (int)i;
+diff --git a/src/kernel/kernel_thunks.c b/src/kernel/kernel_thunks.c
+index 87f3677..9d7fada 100644
+--- a/src/kernel/kernel_thunks.c
++++ b/src/kernel/kernel_thunks.c
+@@ -434,7 +434,7 @@ void xbox_kernel_init(void)
+ 
+         if (thunk_base && i < thunk_count && xbox_GetMemoryBase()) {
+             uint32_t entry = *(volatile uint32_t *)
+-                ((uintptr_t)(thunk_base + i * 4) + g_xbox_mem_offset);
++                ((uintptr_t)XBOX_FOLD(thunk_base + i * 4) + g_xbox_mem_offset);
+             if (entry == 0) {
+                 break;  /* rest of the table is empty */
+             }
+diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
+index e79d0ce..ce182e6 100644
+--- a/src/kernel/nv2a_pb_exec.c
++++ b/src/kernel/nv2a_pb_exec.c
+@@ -118,6 +118,9 @@ static uint32_t dma_resolve(uint32_t offset)
+     extern uint32_t xbox_ContiguousAllocatedBytes(void);
+ 
+     offset = xbox_PhysFoldHeapAlias(offset);
++#ifdef XBOX_COMPACT_WINDOW
++    return offset & 0x03FFFFFFu;           /* one RAM, whatever the address was called */
++#endif
+     /* Did this runtime hand the offset out as contiguous memory? Then the
+      * bytes live in the window, and that is not a guess: the arena is a bump
+      * allocator from XBOX_CONTIG_BASE, so everything below its high-water
+@@ -576,7 +579,7 @@ static int fetch_attr(const VertexAttr *a, uint32_t index, float out[4])
+ 
+         if (!a->offset || !guest_span_ok(at, attr_elem_bytes(a)))
+             return 0;
+-        p = mem + at;
++        p = mem + XBOX_FOLD(at);
+     }
+ 
+     switch (a->type) {
+@@ -964,7 +967,7 @@ static void clear_surface(uint32_t param)
+          * its 128x128 shadow maps whole but draws them through a 124x124
+          * clip, and samples them clamped -- the ring the clip leaves must be
+          * the clear colour, or everything outside a shadow is dark. */
+-        uint8_t *base = mem + s_gpu.color_base;
++        uint8_t *base = mem + XBOX_FOLD(s_gpu.color_base);
+         uint32_t sw = 1u << ((s_gpu.format >> 16) & 0xF);
+         uint32_t sh = 1u << ((s_gpu.format >> 24) & 0xF);
+         uint32_t x0 = s_gpu.clip_x, x1 = s_gpu.clip_x + s_gpu.clip_w;
+@@ -988,7 +991,7 @@ static void clear_surface(uint32_t param)
+             }
+     } else
+     for (y = 0; y < s_gpu.clip_h; y++) {
+-        uint8_t *row = mem + s_gpu.color_base
++        uint8_t *row = mem + XBOX_FOLD(s_gpu.color_base)
+                      + (size_t)(s_gpu.clip_y + y) * s_gpu.pitch;
+         if (bpp == 4) {
+             uint32_t *p = (uint32_t *)row + s_gpu.clip_x;
+@@ -1472,7 +1475,7 @@ static int surface_begin_batch(const uint8_t *mem)
+ 
+     if (surface_hits_image(base, (s_gpu.clip_y + s_gpu.clip_h) * s_gpu.pitch))
+         return 0;
+-    s_surface = (uint8_t *)mem + base;
++    s_surface = (uint8_t *)mem + XBOX_FOLD(base);
+     return 1;
+ }
+ 
+@@ -3029,7 +3032,7 @@ static void fetch_attr_run(const VertexAttr *a, uint32_t lo, uint32_t nverts, fl
+     uint64_t at = (uint64_t)a->offset + (uint64_t)lo * a->stride;
+     uint64_t last = at + (uint64_t)(nverts - 1) * a->stride;
+     uint32_t i, k, n = a->size < 4 ? a->size : 4, stride = a->stride;
+-    const uint8_t *p = mem + at;
++    const uint8_t *p = mem + XBOX_FOLD(at);
+ 
+     if (s_gpu.inline_active || !a->offset || !guest_span_ok(at, attr_elem_bytes(a))
+         || !guest_span_ok(last, attr_elem_bytes(a))
+@@ -3793,7 +3796,7 @@ static void draw_primitive(void)
+                     if (!at->offset || !at->size)
+                         continue;
+                     for (k = 0; k < 64; k++)
+-                        if (mem[at->offset + k]) nz++;
++                        if (mem[XBOX_FOLD(at->offset + k)]) nz++;
+                     fprintf(stderr, "  [GPU]   attr%-2u off 0x%08X type %u"
+                                     " size %u stride %-3u  %u/64 bytes set\n",
+                             a, at->offset, at->type, at->size, at->stride, nz);
+@@ -3807,7 +3810,7 @@ static void draw_primitive(void)
+                 uint32_t k;
+                 fprintf(stderr, "  [GPU]   bytes @0x%08X:", s_gpu.attr[0].offset);
+                 for (k = 0; k < 32; k++)
+-                    fprintf(stderr, " %02X", mem[s_gpu.attr[0].offset + k]);
++                    fprintf(stderr, " %02X", mem[XBOX_FOLD(s_gpu.attr[0].offset + k)]);
+                 fprintf(stderr, "\n");
+                 fprintf(stderr, "  [GPU]   indices:");
+                 for (k = 0; k < s_gpu.idx_count && k < 8; k++)
+@@ -4208,7 +4211,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+      * held 0xFF000000 at times, which put the write outside guest memory). */
+     if (subch == 0 && method == 0x1D70 && s_sem_va) {
+         uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
+-        *(volatile uint32_t *)(mem + s_sem_va) = param;
++        *(volatile uint32_t *)(mem + XBOX_FOLD(s_sem_va)) = param;
+         return;
+     }
+     if (!inited) {
+diff --git a/src/kernel/nv2a_pb_scan.c b/src/kernel/nv2a_pb_scan.c
+index 19c7cbd..aa6acbf 100644
+--- a/src/kernel/nv2a_pb_scan.c
++++ b/src/kernel/nv2a_pb_scan.c
+@@ -23,6 +23,7 @@
+ #include <stdio.h>
+ #include <stdint.h>
+ #include <stddef.h>   /* ptrdiff_t */
++#include "platform/xbox_window.h"
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -280,7 +281,7 @@ static void pb_consume(const uint8_t *mem, uint32_t put, uint32_t *words)
+ {
+     while (s_pend_left && s_get < PB_RAM_BYTES && s_get != put) {
+         uint32_t m = s_pend_noninc ? s_pend_method : s_pend_method + s_pend_i * 4;
+-        uint32_t param = *(const uint32_t *)(mem + (0x80000000u | s_get));
++        uint32_t param = *(const uint32_t *)(mem + XBOX_FOLD(0x80000000u | s_get));
+ 
+         note(s_pend_subch, m);
+         /* Same walk, two consumers: the survey counts, the executor
+@@ -341,7 +342,7 @@ void nv2a_pb_scan(uint32_t put_phys)
+             s_get = put, s_pend_left = 0;
+             break;
+         }
+-        w = *(const uint32_t *)(mem + (0x80000000u | s_get));
++        w = *(const uint32_t *)(mem + XBOX_FOLD(0x80000000u | s_get));
+         s_hist[s_hist_n % PB_HIST].at = at;
+         s_hist[s_hist_n % PB_HIST].w = w;
+         s_hist_n++;
+@@ -476,7 +477,7 @@ static uint32_t pb_walk_segment(uint32_t va, uint32_t end_va, int in_call,
+     uint32_t words = 0;
+ 
+     while (va < end_va && words < 0x100000u) {
+-        uint32_t w = *(const uint32_t *)(mem + va);
++        uint32_t w = *(const uint32_t *)(mem + XBOX_FOLD(va));
+         va += 4;
+         words++;
+ 
+@@ -518,7 +519,7 @@ static uint32_t pb_walk_segment(uint32_t va, uint32_t end_va, int in_call,
+                 note(subch, m);
+                 if (s_exec_enabled)
+                     nv2a_pb_exec_method(subch, m,
+-                                        *(const uint32_t *)(mem + va));
++                                        *(const uint32_t *)(mem + XBOX_FOLD(va)));
+                 va += 4;
+                 words++;
+                 if (i + 1 < count && va >= end_va)
+diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
+index d9f0257..641ff26 100644
+--- a/src/kernel/xbox_memory_layout.c
++++ b/src/kernel/xbox_memory_layout.c
+@@ -47,6 +47,12 @@
+ 
+ static void *g_memory_base = NULL;
+ static size_t g_memory_size = 0;
++#ifdef XBOX_COMPACT_WINDOW
++uint32_t g_xbox_heap_base, g_xbox_heap_top;
++#define XBOX_TOP_OF_RAM ((uint32_t)g_xbox_total_ram)
++#else
++#define XBOX_TOP_OF_RAM XBOX_HEAP_TOP
++#endif
+ static ptrdiff_t g_memory_offset = 0;  /* actual_base - XBOX_BASE_ADDRESS */
+ 
+ /* Actual mapped RAM for this run; see the header. Default retail 64 MB. */
+@@ -297,6 +303,9 @@ static void *layout_map_view(HANDLE mapping, size_t size, void *addr)
+  * documented to work. */
+ static void *layout_commit_at(void *addr, size_t size)
+ {
++#ifdef XBOX_COMPACT_WINDOW
++    return VirtualAlloc(addr, size, MEM_COMMIT, PAGE_READWRITE);   /* inside the reserved window */
++#endif
+ #if defined(_WIN32)
+     if (win_in_window((uintptr_t)addr, size)) {
+         win_split_placeholder((uintptr_t)addr, size);
+@@ -842,6 +851,38 @@ extern bool apu_hook_handle_mmio_posix(void *ucv, uintptr_t fault_addr,
+  * resumes after the emulated instruction. APU, then AC'97, then OHCI. Only
+  * arm64 hosts have a decoder; elsewhere nothing is trapped and this returns
+  * 0. */
++uint32_t xbox_MmioRead(uint32_t va, int size)
++{
++    uint32_t v = 0;
++
++    if (g_apu_state && va >= MMIO_APU_BASE && va < MMIO_APU_BASE + 0x30000u)
++        return (uint32_t)mcpx_apu_mmio_read(g_apu_state, va - MMIO_APU_BASE, (unsigned)size);
++    if (xbox_OhciOwnsAddress(va))
++        return xbox_OhciRead(va, size);
++    memcpy(&v, (const void *)((uintptr_t)XBOX_FOLD(va) + g_memory_offset), (size_t)size);
++    return v;
++}
++
++void xbox_MmioWrite(uint32_t va, uint32_t value, int size)
++{
++    if (g_apu_state && va >= MMIO_APU_BASE && va < MMIO_APU_BASE + 0x30000u) {
++        mcpx_apu_mmio_write(g_apu_state, va - MMIO_APU_BASE, value, (unsigned)size);
++        return;
++    }
++    if (xbox_OhciOwnsAddress(va)) {
++        xbox_OhciWrite(va, value, size);
++        return;
++    }
++    memcpy((void *)((uintptr_t)XBOX_FOLD(va) + g_memory_offset), &value, (size_t)size);
++    /* AC97 channel reset completes at once (see ac97_clear_reset_bits) */
++    if (va >= XBOX_MCPX_BASE + AC97_NABM_OFFSET && va < XBOX_MCPX_BASE + AC97_NABM_OFFSET + AC97_TRAP_BYTES) {
++        uint32_t b;
++        for (b = 0x0B; b <= 0x2B; b += 0x10)
++            *(volatile uint8_t *)((uintptr_t)XBOX_FOLD(XBOX_MCPX_BASE + AC97_NABM_OFFSET + b) + g_memory_offset)
++                &= (uint8_t)~AC97_RR;
++    }
++}
++
+ int xbox_PosixMmioFault(void *ucv, uintptr_t fault)
+ {
+ #if defined(__aarch64__)
+@@ -967,7 +1008,7 @@ static void poke_tick(void)
+             continue;
+         {
+             volatile uint32_t *w = (volatile uint32_t *)
+-                ((uintptr_t)g_poke[i].va + g_memory_offset);
++                ((uintptr_t)XBOX_FOLD(g_poke[i].va) + g_memory_offset);
+             if (*w != g_poke[i].value)
+                 *w = g_poke[i].value;
+         }
+@@ -986,7 +1027,7 @@ static void dsp_ack_tick(void)
+             continue;
+         {
+             volatile uint32_t *w = (volatile uint32_t *)
+-                ((uintptr_t)g_dsp_ack[i] + g_memory_offset);
++                ((uintptr_t)XBOX_FOLD(g_dsp_ack[i]) + g_memory_offset);
+             if (*w)
+                 *w = 0;
+         }
+@@ -1110,17 +1151,17 @@ static void counter_mirrors_tick(void)
+ 
+         if (!fence_readable(g_counter_mirrors[i].device_ptr_va, 4))
+             continue;
+-        dev = *(volatile uint32_t *)((uintptr_t)g_counter_mirrors[i].device_ptr_va
++        dev = *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(g_counter_mirrors[i].device_ptr_va)
+                                      + g_memory_offset);
+         if (!fence_readable(dev + g_counter_mirrors[i].src_off, 4)
+                 || !fence_readable(dev + g_counter_mirrors[i].dst_off, 4))
+             continue;
+         {
+             volatile uint32_t *dst =
+-                (volatile uint32_t *)((uintptr_t)(dev + g_counter_mirrors[i].dst_off)
++                (volatile uint32_t *)((uintptr_t)XBOX_FOLD(dev + g_counter_mirrors[i].dst_off)
+                                       + g_memory_offset);
+             uint32_t src =
+-                *(volatile uint32_t *)((uintptr_t)(dev + g_counter_mirrors[i].src_off)
++                *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(dev + g_counter_mirrors[i].src_off)
+                                        + g_memory_offset);
+             if (*dst != src)
+                 *dst = src;
+@@ -1176,11 +1217,11 @@ static void frame_counter_bump(int i)
+ 
+     if (!fence_readable(g_frame_counters[i].device_ptr_va, 4))
+         return;
+-    dev = *(volatile uint32_t *)((uintptr_t)g_frame_counters[i].device_ptr_va
++    dev = *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(g_frame_counters[i].device_ptr_va)
+                                  + g_memory_offset);
+     if (!fence_readable(dev + g_frame_counters[i].counter_off, 4))
+         return;
+-    p = (volatile uint32_t *)((uintptr_t)(dev + g_frame_counters[i].counter_off)
++    p = (volatile uint32_t *)((uintptr_t)XBOX_FOLD(dev + g_frame_counters[i].counter_off)
+                               + g_memory_offset);
+     r = xbox_FrameCounterBump(&g_frame_counters[i].bump, p,
+                               nv2a_pb_exec_flip_pacing(), GetTickCount());
+@@ -1302,11 +1343,11 @@ uint32_t xbox_Nv2aFenceWordVa(void)
+ 
+         if (!fence_readable(g_fence_mirrors[i].device_ptr_va, 4))
+             continue;
+-        dev = *(volatile uint32_t *)((uintptr_t)g_fence_mirrors[i].device_ptr_va
++        dev = *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(g_fence_mirrors[i].device_ptr_va)
+                                      + g_memory_offset);
+         if (!fence_readable(dev + g_fence_mirrors[i].get_ptr_off, 4))
+             continue;
+-        get_ptr = *(volatile uint32_t *)((uintptr_t)(dev + g_fence_mirrors[i].get_ptr_off)
++        get_ptr = *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(dev + g_fence_mirrors[i].get_ptr_off)
+                                          + g_memory_offset);
+         if (get_ptr >= 0x80000000u && get_ptr - 0x80000000u <= 0x04000000u - 4u
+                 && !(get_ptr & 3u) && fence_readable(get_ptr, 4))
+@@ -1322,20 +1363,20 @@ static void fence_mirrors_tick(void)
+ 
+         if (!fence_readable(g_fence_mirrors[i].device_ptr_va, 4))
+             continue;
+-        dev = *(volatile uint32_t *)((uintptr_t)g_fence_mirrors[i].device_ptr_va
++        dev = *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(g_fence_mirrors[i].device_ptr_va)
+                                      + g_memory_offset);
+         if (!fence_readable(dev + g_fence_mirrors[i].get_ptr_off, 4)
+                 || !fence_readable(dev + g_fence_mirrors[i].put_off, 4))
+             continue;
+-        get_ptr = *(volatile uint32_t *)((uintptr_t)(dev + g_fence_mirrors[i].get_ptr_off)
++        get_ptr = *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(dev + g_fence_mirrors[i].get_ptr_off)
+                                          + g_memory_offset);
+         if (!fence_readable(get_ptr, 4))
+             continue;
+         {
+             volatile uint32_t *fence =
+-                (volatile uint32_t *)((uintptr_t)get_ptr + g_memory_offset);
++                (volatile uint32_t *)((uintptr_t)XBOX_FOLD(get_ptr) + g_memory_offset);
+             uint32_t put =
+-                *(volatile uint32_t *)((uintptr_t)(dev + g_fence_mirrors[i].put_off)
++                *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(dev + g_fence_mirrors[i].put_off)
+                                        + g_memory_offset);
+             if (*fence != put)
+                 *fence = put;
+@@ -1394,7 +1435,7 @@ static void framebuffer_probe_tick(void)
+     last_ms = now;
+     if ((size_t)s_fb_va + s_fb_pitch * s_fb_height > g_memory_size)
+         return;
+-    p = (const uint32_t *)((uintptr_t)s_fb_va + g_memory_offset);
++    p = (const uint32_t *)((uintptr_t)XBOX_FOLD(s_fb_va) + g_memory_offset);
+     n = (s_fb_pitch * s_fb_height) / 4;
+     for (i = 0; i < n; i++) {
+         sum = sum * 33u + p[i];
+@@ -1673,7 +1714,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+          * up XNet. A live clock is also just the truth -- KeTickCount ticks on
+          * hardware whether or not anyone is asleep. GetTickCount() shares the
+          * millisecond unit, so the rate matches. */
+-        *(volatile uint32_t *)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT)
++        *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT)
+                                + g_memory_offset) = GetTickCount();
+ 
+         Sleep(0);  /* yield; the waiter is spinning on another core */
+@@ -2547,6 +2588,13 @@ volatile uint32_t g_icall_trace_idx = 0;
+ volatile uint64_t g_icall_count = 0;
+ 
+ static void xbox_heap_reset_base(void);
++#define CONTIG_PAGE       4096u
++#define CONTIG_PAGES      (XBOX_CONTIG_SIZE / CONTIG_PAGE)
++#define CONTIG_RESERVED   2u
++static uint8_t  g_contig_used[CONTIG_PAGES];
++#ifdef XBOX_COMPACT_WINDOW
++static uint32_t g_contig_low_start, g_contig_low_end;
++#endif
+ 
+ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+ {
+@@ -2591,6 +2639,16 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+         (DWORD)g_memory_size,   /* low DWORD of size (64 MB) */
+         NULL                    /* unnamed mapping */
+     );
++#ifdef XBOX_COMPACT_WINDOW
++    if (g_mapping_handle)
++        CloseHandle(g_mapping_handle);
++    g_mapping_handle = NULL;
++    g_memory_base = VirtualAlloc(NULL, XBOX_WINDOW_BYTES, MEM_RESERVE, PAGE_NOACCESS);
++    if (g_memory_base && !VirtualAlloc(g_memory_base, g_memory_size, MEM_COMMIT, PAGE_READWRITE)) {
++        VirtualFree(g_memory_base, 0, MEM_RELEASE);
++        g_memory_base = NULL;
++    }
++#else
+     if (!g_mapping_handle) {
+         fprintf(stderr, "xbox_MemoryLayoutInit: CreateFileMapping failed (error %lu)\n",
+                 GetLastError());
+@@ -2702,10 +2760,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+         }
+     }
+ 
++#endif /* !XBOX_COMPACT_WINDOW */
+     if (!g_memory_base) {
+         fprintf(stderr, "xbox_MemoryLayoutInit: failed to map base view (%zu KB)\n",
+                 g_memory_size / 1024);
+-        CloseHandle(g_mapping_handle);
++        if (g_mapping_handle)
++            CloseHandle(g_mapping_handle);
+         g_mapping_handle = NULL;
+         return FALSE;
+     }
+@@ -2792,7 +2852,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+      * Helper macro: convert Xbox VA to actual mapped address.
+      * When g_memory_offset == 0 (ideal case), this is identity.
+      */
+-    #define XBOX_VA(va) ((void *)((uintptr_t)(va) + g_memory_offset))
++    #define XBOX_VA(va) ((void *)((uintptr_t)XBOX_FOLD(va) + g_memory_offset))
+ 
+     /*
+      * Copy XBE header to base address.
+@@ -2948,9 +3008,15 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+         uint32_t image_end = (g_xbox_image_hi + 0xFFFFu) & ~0xFFFFu;
+         uint32_t region = image_end > XBOX_REGION_MIN ? image_end : XBOX_REGION_MIN;
+         uint32_t stack_base = region + XBOX_REGION_STACK_OFF;
+-        uint32_t top = XBOX_HEAP_TOP;
++        uint32_t top = XBOX_TOP_OF_RAM;
+         uint32_t avail = top > stack_base ? top - stack_base : 0;
++#ifdef XBOX_COMPACT_WINDOW
++        const char *heap_mb = getenv("RECOMP_HEAP_MB");
++        uint32_t heap_size = (heap_mb && atoi(heap_mb) > 0 ? (uint32_t)atoi(heap_mb) : 20) * MB;
++        uint32_t stack_size = 1 * MB;
++#else
+         uint32_t stack_size = 8 * MB;
++#endif
+ 
+         if (avail < 2 * MB) {
+             fprintf(stderr,
+@@ -2960,10 +3026,25 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+                     g_xbox_image_hi, region, avail / 1024, top);
+             return FALSE;
+         }
++#ifdef XBOX_COMPACT_WINDOW
++        /* image, toolkit region, stack | 1 MB below 16 MB for the contiguous arena | heap | contiguous arena */
++        {
++            uint32_t low = stack_base + stack_size;
++            g_contig_low_start = low / CONTIG_PAGE;
++            g_contig_low_end = low + MB <= 16 * MB ? (low + MB) / CONTIG_PAGE : g_contig_low_start;
++            g_xbox_heap_base = g_contig_low_end * CONTIG_PAGE;
++            if (heap_size > XBOX_TOTAL_RAM - 8 * MB - g_xbox_heap_base)
++                heap_size = XBOX_TOTAL_RAM - 8 * MB - g_xbox_heap_base;
++            g_xbox_heap_top = g_xbox_heap_base + heap_size;
++            memset(g_contig_used, CONTIG_RESERVED, g_xbox_heap_top / CONTIG_PAGE);
++            memset(g_contig_used + g_contig_low_start, 0, g_contig_low_end - g_contig_low_start);
++        }
++#else
+         if (avail - stack_size < 16 * MB) {
+             stack_size = avail > 17 * MB ? (avail - 16 * MB) & ~0xFFFFu : 1 * MB;
+             if (stack_size < 1 * MB) stack_size = 1 * MB;
+         }
++#endif
+ 
+         g_xbox_region_base = region;
+         g_xbox_stack_base  = stack_base;
+@@ -2973,7 +3054,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+         fprintf(stderr, "  Toolkit region: 0x%08X (image ends 0x%08X)%s\n",
+                 region, g_xbox_image_hi,
+                 region != XBOX_REGION_MIN ? " -- moved above the image" : "");
+-        if (stack_size != 8 * MB)
++        if (stack_size != 8 * MB && top == XBOX_HEAP_TOP)
+             fprintf(stderr, "  Stack shrunk to %u KB so the heap keeps %u MB\n",
+                     stack_size / 1024, (avail - stack_size) / MB);
+     }
+@@ -3011,7 +3092,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+              * slots, and kernel.h notes 366 is short by 12. A title importing
+              * a high ordinal would have had its table truncated here. */
+             for (uint32_t t = 0; t < XBOX_KERNEL_THUNK_TABLE_SIZE; t++) {
+-                uint32_t entry = *(volatile uint32_t *)((uintptr_t)(thunk_va + t * 4) + g_memory_offset);
++                uint32_t entry = *(volatile uint32_t *)((uintptr_t)XBOX_FOLD(thunk_va + t * 4) + g_memory_offset);
+                 if (entry == 0) break;
+                 thunk_count++;
+             }
+@@ -3066,7 +3147,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+      * We use free space in the BSS area for the fake structures.
+      */
+     {
+-        #define XBOX_VA(va) ((void *)((uintptr_t)(va) + g_memory_offset))
++        #define XBOX_VA(va) ((void *)((uintptr_t)XBOX_FOLD(va) + g_memory_offset))
+         #define MEM32_INIT(va, val) (*(uint32_t *)XBOX_VA(va) = (uint32_t)(val))
+ 
+         /* Fake TIB at address 0x0 */
+@@ -3198,6 +3279,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+      */
+     {
+         uintptr_t contig_native = XBOX_CONTIG_BASE + g_memory_offset;
++#ifdef XBOX_COMPACT_WINDOW
++        (void)contig_native;
++        g_contig_memory = g_memory_base;
++#else
+         g_contig_mapping = CreateFileMappingW(
+             INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
+             0, (DWORD)XBOX_CONTIG_SIZE, NULL);
+@@ -3208,6 +3293,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+         if (!g_contig_memory)
+             g_contig_memory = layout_commit_at((LPVOID)contig_native,
+                                                XBOX_CONTIG_SIZE);
++#endif
+         if (g_contig_memory) {
+             fprintf(stderr, "  Contiguous window: %u MB at Xbox VA 0x%08X\n",
+                     XBOX_CONTIG_SIZE / (1024 * 1024), XBOX_CONTIG_BASE);
+@@ -3247,7 +3333,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+      * emulating NV2A. Nothing has needed that yet.
+      */
+     {
+-        uintptr_t nv2a_native = XBOX_NV2A_BASE + g_memory_offset;
++        uintptr_t nv2a_native = XBOX_FOLD(XBOX_NV2A_BASE) + g_memory_offset;
+         g_nv2a_memory = layout_commit_at((LPVOID)nv2a_native, XBOX_NV2A_SIZE);
+         /* The pushbuffer survey rides on the same poll, so either
+          * variable arms it. */
+@@ -3288,7 +3374,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+      * emulating the device.
+      */
+     {
+-        uintptr_t mcpx_native = XBOX_MCPX_BASE + g_memory_offset;
++        uintptr_t mcpx_native = XBOX_FOLD(XBOX_MCPX_BASE) + g_memory_offset;
+         g_mcpx_memory = layout_commit_at((LPVOID)mcpx_native, XBOX_MCPX_SIZE);
+         g_mcpx_regs = g_mcpx_memory;
+         if (g_mcpx_memory) {
+@@ -3374,7 +3460,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+ 
+     /* Flash ROM aperture -- see XBOX_FLASH_BASE for why. */
+     {
+-        uintptr_t flash_native = XBOX_FLASH_BASE + g_memory_offset;
++        uintptr_t flash_native = XBOX_FOLD(XBOX_FLASH_BASE) + g_memory_offset;
+ 
+         g_flash_memory = layout_commit_at((LPVOID)flash_native,
+                                           XBOX_FLASH_SIZE);
+@@ -3413,7 +3499,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+ #else
+         #define KERNEL_ALLOC_SIZE KERNEL_PAGE_SIZE
+ #endif
+-        uintptr_t kernel_native = XBOX_KERNEL_BASE + g_memory_offset;
++        uintptr_t kernel_native = XBOX_FOLD(XBOX_KERNEL_BASE) + g_memory_offset;
+         /* Already committed if the contiguous window above succeeded -
+          * 0x80010000 sits inside it - so just use that storage. */
+         g_kernel_memory = g_contig_memory
+@@ -3423,7 +3509,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+             /* Zero-fill then set e_lfanew = 0x80 (offset to PE header).
+              * With the rest zeroed, NumberOfSections = 0 and the INIT
+              * section search finds nothing, which is the safe path. */
++#ifdef XBOX_COMPACT_WINDOW
++            /* The same page holds the XBE header. Its signature (0x04..0x103), which nothing reads, stands in. */
++            memset((uint8_t *)g_kernel_memory + 4, 0, 0x100);
++#else
+             memset(g_kernel_memory, 0, KERNEL_PAGE_SIZE);
++#endif
+             *(uint32_t *)((uint8_t *)g_kernel_memory + 0x3C) = 0x80;  /* e_lfanew */
+             fprintf(stderr, "  Kernel: fake PE header at Xbox VA 0x%08X (native %p)\n",
+                     XBOX_KERNEL_BASE, g_kernel_memory);
+@@ -3456,6 +3547,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+      * writes at any mirror address correctly access the base data.
+      */
+     {
++#ifndef XBOX_COMPACT_WINDOW
+         int mirrors_ok = 0;
+         /* The tiled aperture is a specific architectural alias -- physical RAM
+          * a second time at 0xF0000000, which is where titles render -- while
+@@ -3521,12 +3613,14 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+         fprintf(stderr, "  RAM mirror: %d/%d views mapped (covers %d MB)\n",
+                 mirrors_ok, XBOX_NUM_MIRRORS,
+                 (int)((mirrors_ok + 1) * g_memory_size / (1024 * 1024)));
++#endif
+     }
+ 
+     /* Guest address space above the mirrors, for titles that ask for a specific
+      * high address. RECOMP_EXT_VMA; a no-op without it. Straight after the
+      * mirrors, while a fixed host address is still likely to be free. */
+     {
++#ifndef XBOX_COMPACT_WINDOW
+         uint64_t mirror_top = (uint64_t)g_memory_size * (1u + XBOX_NUM_MIRRORS);
+         uint64_t ext = ext_vma_span(mirror_top);
+ 
+@@ -3549,6 +3643,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+ #endif
+         }
+         guest_vmem_init(g_memory_offset, g_memory_size, mirror_top);
++#endif
+     }
+ 
+     /*
+@@ -3565,6 +3660,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+      * RAM lives in a file mapping.
+      */
+     {
++#ifndef XBOX_COMPACT_WINDOW
+         uintptr_t tiled_native = XBOX_TILED_BASE + g_memory_offset;
+         size_t tiled_size = xbox_TiledApertureSize();
+         /* A view of the CONTIGUOUS window, not of RAM.
+@@ -3606,10 +3702,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+                         " contiguous window is not mapped\n");
+             } else {
+                 volatile uint32_t *via_tiled =
+-                    (volatile uint32_t *)((uintptr_t)(XBOX_TILED_BASE + 0x1000)
++                    (volatile uint32_t *)((uintptr_t)XBOX_FOLD(XBOX_TILED_BASE + 0x1000)
+                                           + g_memory_offset);
+                 volatile uint32_t *via_contig =
+-                    (volatile uint32_t *)((uintptr_t)(XBOX_CONTIG_BASE + 0x1000)
++                    (volatile uint32_t *)((uintptr_t)XBOX_FOLD(XBOX_CONTIG_BASE + 0x1000)
+                                           + g_memory_offset);
+                 uint32_t saved = *via_contig;
+ 
+@@ -3634,6 +3730,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+                     " (error %lu); rendering writes will fault\n",
+                     XBOX_TILED_BASE, GetLastError());
+         }
++#endif
+     }
+ 
+ #if defined(_WIN32)
+@@ -3907,7 +4004,7 @@ static uint32_t heap_carve_free(uint32_t size, uint32_t alignment)
+         g_heap_blocks[i].free = 0;
+         if (back && !heap_insert_free(i + 1, start + size, back))
+             g_heap_blocks[i].size += back;   /* table full: keep it attached */
+-        memset((void *)((uintptr_t)start + g_memory_offset), 0, size);
++        memset((void *)((uintptr_t)XBOX_FOLD(start) + g_memory_offset), 0, size);
+         return start;
+     }
+     return 0;
+@@ -3948,7 +4045,7 @@ static int g_thread_stacks_used = 0;
+ uint32_t xbox_AllocThreadTib(void)
+ {
+     /* XBOX_VA is scoped to the loader; the same arithmetic, spelled here. */
+-    #define TIB_VA(va) ((void *)((uintptr_t)(va) + g_memory_offset))
++    #define TIB_VA(va) ((void *)((uintptr_t)XBOX_FOLD(va) + g_memory_offset))
+     const uint32_t tib_size = 0x40;
+     uint32_t tib, block, thread_data, total;
+ 
+@@ -4059,8 +4156,6 @@ void xbox_FreeThreadStack(uint32_t stack_top)
+  * without the switch.
+  *
+  * Locked: textures are created from loader threads as well as the main one. */
+-#define CONTIG_PAGE       4096u
+-#define CONTIG_PAGES      (XBOX_CONTIG_SIZE / CONTIG_PAGE)
+ #define CONTIG_USABLE     ((XBOX_CONTIG_SIZE - XBOX_GPU_INSTANCE_DEFAULT) / CONTIG_PAGE)
+ 
+ /* The last megabyte below 16 MB is kept for requests that must sit there.
+@@ -4080,8 +4175,13 @@ void xbox_FreeThreadStack(uint32_t stack_top)
+  * buffers, for one). Keeping one megabyte back
+  * changes nothing that is placed below 15 MB. A request whose range ends
+  * below 16 MB can use the reserve; any other request skips it. */
++#ifdef XBOX_COMPACT_WINDOW
++#define CONTIG_LOW_RESERVE_START g_contig_low_start
++#define CONTIG_LOW_RESERVE_END   g_contig_low_end
++#else
+ #define CONTIG_LOW_RESERVE_START ((15u << 20) / CONTIG_PAGE)
+ #define CONTIG_LOW_RESERVE_END   ((16u << 20) / CONTIG_PAGE)
++#endif
+ 
+ /* Physical page 0 is never handed out. The real kernel keeps it, and the
+  * XDK's USB stack relies on that: XPP carves its host controller structures
+@@ -4093,8 +4193,6 @@ void xbox_FreeThreadStack(uint32_t stack_top)
+  * range request (lowest=0 included) gets it, and the page map still reports
+  * it as window memory, which is what a device resolving XPP's physical
+  * addresses needs. */
+-#define CONTIG_RESERVED   2u
+-
+ static uint8_t  g_contig_used[CONTIG_PAGES] = { CONTIG_RESERVED };
+                                                /* 1 = page belongs to a block */
+ static uint32_t g_contig_len[CONTIG_PAGES];    /* pages, at a block's first page */
+@@ -4270,7 +4368,7 @@ uint32_t xbox_ContiguousAllocEx(uint32_t size, uint32_t alignment,
+     contig_unlock();
+ 
+     if (result)
+-        memset((void *)((uintptr_t)result + g_memory_offset), 0,
++        memset((void *)((uintptr_t)XBOX_FOLD(result) + g_memory_offset), 0,
+                (size_t)n * CONTIG_PAGE);
+     return result;
+ }
+@@ -4538,7 +4636,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
+             }
+             g_heap_blocks[i].free = 0;
+             result = g_heap_blocks[i].addr;
+-            memset((void *)((uintptr_t)result + g_memory_offset), 0, size);
++            memset((void *)((uintptr_t)XBOX_FOLD(result) + g_memory_offset), 0, size);
+             return result;
+         }
+     }
+@@ -4585,7 +4683,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
+     g_heap_next = result + size;
+ 
+     /* Zero-fill the allocated block (Xbox memory is always zeroed) */
+-    memset((void *)((uintptr_t)result + g_memory_offset), 0, size);
++    memset((void *)((uintptr_t)XBOX_FOLD(result) + g_memory_offset), 0, size);
+ 
+     if (g_heap_block_count < XBOX_HEAP_MAX_BLOCKS) {
+         g_heap_blocks[g_heap_block_count].addr = result;
+diff --git a/src/kernel/xbox_memory_layout.h b/src/kernel/xbox_memory_layout.h
+index 6ca9477..a38f815 100644
+--- a/src/kernel/xbox_memory_layout.h
++++ b/src/kernel/xbox_memory_layout.h
+@@ -23,6 +23,7 @@
+ #define XBOX_MEMORY_LAYOUT_H
+ 
+ #include "platform/xbox_winnt.h"
++#include "platform/xbox_window.h"
+ #include <stdint.h>
+ 
+ #ifdef __cplusplus
+@@ -491,7 +492,12 @@ extern RECOMP_TLS uint32_t g_fs_base;
+  * ================================================================ */
+ 
+ /** Base VA of the dynamic heap area (above stack). */
++#ifdef XBOX_COMPACT_WINDOW
++extern uint32_t g_xbox_heap_base;
++#define XBOX_HEAP_BASE      g_xbox_heap_base
++#else
+ #define XBOX_HEAP_BASE      (XBOX_STACK_BASE + XBOX_STACK_SIZE)  /* 0x00F80000 for small images */
++#endif
+ 
+ /** Exclusive top of the dynamic heap: the end of RAM for this run. Runtime,
+  *  not a macro, because RAM size is now configurable (retail 64 MB vs devkit
+@@ -510,8 +516,13 @@ extern RECOMP_TLS uint32_t g_fs_base;
+  * Letting the ordinary heap serve the whole mapped range keeps every
+  * allocation inside one allocator the guest already understands.
+  */
++#ifdef XBOX_COMPACT_WINDOW
++extern uint32_t g_xbox_heap_top;    /* the contiguous arena has the RAM above it */
++#define XBOX_HEAP_TOP       g_xbox_heap_top
++#else
+ #define XBOX_HEAP_TOP       ((uint32_t)(g_xbox_map_size ? g_xbox_map_size \
+                                                         : g_xbox_total_ram))
++#endif
+ 
+ /** No static mirror/guard region. RAM mirror is handled via file mapping
+  *  views that alias the same physical pages as the base 64 MB region. */
+diff --git a/src/nv2a/qemu_shim.h b/src/nv2a/qemu_shim.h
+index 3a51256..3b24357 100644
+--- a/src/nv2a/qemu_shim.h
++++ b/src/nv2a/qemu_shim.h
+@@ -94,7 +94,12 @@ static inline uint64_t muldiv64(uint64_t a, uint32_t b, uint32_t c) {
+ }
+ #else
+ static inline uint64_t muldiv64(uint64_t a, uint32_t b, uint32_t c) {
++#ifdef __SIZEOF_INT128__
+     return (uint64_t)(((unsigned __int128)a * b) / c);
++#else
++    uint64_t lo = (a & 0xFFFFFFFFu) * b, hi = (a >> 32) * b + (lo >> 32);
++    return ((hi / c) << 32) | ((((hi % c) << 32) | (lo & 0xFFFFFFFFu)) / c);
++#endif
+ }
+ #endif
+ 
+diff --git a/src/platform/xbox_window.h b/src/platform/xbox_window.h
+new file mode 100644
+index 0000000..89b50f6
+--- /dev/null
++++ b/src/platform/xbox_window.h
+@@ -0,0 +1,30 @@
++/* Compact guest window (XBOX_COMPACT_WINDOW), for 32-bit hosts such as the PS Vita.
++ *
++ * The normal layout spreads the guest's 4 GB address space over host memory: RAM at 0, 28 mirrors of it, a separate
++ * 64 MB contiguous window at 0x80000000, its tiled alias at 0xF0000000 and the devices near the top. A 32-bit host
++ * cannot place that. The console decodes far fewer bits, so the top four are dropped instead:
++ *
++ *   0x00000000..0x03FFFFFF  RAM   = 0x80000000.. (contiguous) = 0xF0000000.. (tiled)
++ *   0x0D000000..0x0DFFFFFF  NV2A registers     (0xFD000000)
++ *   0x0E800000..0x0EFFFFFF  APU, AC97, USB     (0xFE800000)
++ *   0x0F000000..            flash              (0xFF000000)
++ *
++ * Contiguous memory and RAM are then the same 64 MB, as on the console, so the heap and the contiguous arena get
++ * separate parts of it (xbox_memory_layout.c). */
++#ifndef XBOX_WINDOW_H
++#define XBOX_WINDOW_H
++#include <stdint.h>
++
++#ifdef XBOX_COMPACT_WINDOW
++#define XBOX_WINDOW_BYTES 0x10000000u
++#define XBOX_FOLD(va)     ((uint32_t)(va) & 0x0FFFFFFFu)
++#else
++#define XBOX_FOLD(va)     (va)
++#endif
++
++/* Device registers that need a model behind them (APU, AC97 reset, USB), reached by a call. The translator's output
++ * calls these where an instruction names a device address (rewriting step still to be written), instead of trapping a page fault. */
++#define XBOX_IS_MMIO(va)  ((uint32_t)(va) >= 0xFE800000u && (uint32_t)(va) < 0xFF000000u)
++uint32_t xbox_MmioRead(uint32_t va, int size);
++void     xbox_MmioWrite(uint32_t va, uint32_t value, int size);
++#endif
+diff --git a/src/usb/ohci.c b/src/usb/ohci.c
+index 54a0ffe..8a54bba 100644
+--- a/src/usb/ohci.c
++++ b/src/usb/ohci.c
+@@ -516,6 +516,9 @@ static int guest_ok(uint32_t va, uint32_t bytes)
+ static uint32_t bus_resolve(uint32_t addr)
+ {
+     addr = xbox_PhysFoldHeapAlias(addr);
++#ifdef XBOX_COMPACT_WINDOW
++    return addr & 0x03FFFFFFu;
++#endif
+     if (addr >= g_xbox_image_lo && addr < g_xbox_image_hi)
+         return addr;
+     if (addr && addr < xbox_ContiguousAllocatedBytes())
+@@ -528,20 +531,20 @@ static uint32_t rd32(uint32_t va)
+     va = bus_resolve(va);
+     if (!guest_ok(va, 4))
+         return 0;
+-    return *(uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + va);
++    return *(uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + XBOX_FOLD(va));
+ }
+ static void wr32(uint32_t va, uint32_t v)
+ {
+     va = bus_resolve(va);
+     if (!guest_ok(va, 4))
+         return;
+-    *(uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + va) = v;
++    *(uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + XBOX_FOLD(va)) = v;
+ }
+ static uint8_t *guest_ptr(uint32_t va, uint32_t bytes)
+ {
+     va = bus_resolve(va);
+     return guest_ok(va, bytes)
+-         ? (uint8_t *)xbox_GetMemoryOffset() + va : NULL;
++         ? (uint8_t *)xbox_GetMemoryOffset() + XBOX_FOLD(va) : NULL;
+ }
+ 
+ /* Transfer counts for RECOMP_USB_STATS: input reports served, control
+@@ -1459,7 +1462,7 @@ void xbox_OhciInit(void)
+         }
+         for (i = 0; i < 2; i++) {
+             DWORD old_protect;
+-            LPVOID at = (LPVOID)((uintptr_t)off + s_hc[i].base);
++            LPVOID at = (LPVOID)((uintptr_t)off + XBOX_FOLD(s_hc[i].base));
+             if (!VirtualProtect(at, XBOX_OHCI_SIZE, PAGE_NOACCESS,
+                                 &old_protect)) {
+                 s_enabled = 0;
+@@ -1522,6 +1525,19 @@ static void ohci_write_split(void *dev, uint32_t off, uint64_t val, int size)
+ }
+ #endif
+ 
++uint32_t xbox_OhciRead(uint32_t xbox_va, int size)
++{
++    OhciController *hc = hc_for(xbox_va);
++    return hc ? (uint32_t)ohci_read(hc, xbox_va - hc->base, size) : 0;
++}
++
++void xbox_OhciWrite(uint32_t xbox_va, uint32_t value, int size)
++{
++    OhciController *hc = hc_for(xbox_va);
++    if (hc)
++        ohci_write(hc, xbox_va - hc->base, value, size);
++}
++
+ int xbox_OhciHandleMmio(void *ctx, uint32_t xbox_va)
+ {
+ #if defined(OHCI_TRAP_POSIX_A64)
+diff --git a/src/usb/ohci.h b/src/usb/ohci.h
+index 8aa0b35..7744cc9 100644
+--- a/src/usb/ohci.h
++++ b/src/usb/ohci.h
+@@ -47,6 +47,8 @@ int  xbox_OhciOwnsAddress(uint32_t xbox_va);
+  * third argument). void * keeps windows.h out of here. A title's fault
+  * handler calls this (or xbox_VehMmioFault / xbox_PosixMmioFault, which
+  * route to it) before it treats the fault as a crash. */
++uint32_t xbox_OhciRead(uint32_t xbox_va, int size);
++void xbox_OhciWrite(uint32_t xbox_va, uint32_t value, int size);
+ int  xbox_OhciHandleMmio(void *ctx, uint32_t xbox_va);
+ 
+ /* Report counts at exit, so a run says whether the driver ever looked. */
+diff --git a/templates/runtime/recomp_types.h b/templates/runtime/recomp_types.h
+index 4f7f613..77d405f 100644
+--- a/templates/runtime/recomp_types.h
++++ b/templates/runtime/recomp_types.h
+@@ -602,7 +602,8 @@ void recomp_trace_esp(const char *name, const char *tag);
+  * uintptr_t cast preserves the overflow bits, landing us 4GB+ past
+  * our mapping and causing access violations.
+  */
+-#define XBOX_PTR(addr) ((uintptr_t)(uint32_t)(addr) + g_xbox_mem_offset)
++#include "platform/xbox_window.h"
++#define XBOX_PTR(addr) ((uintptr_t)XBOX_FOLD((uint32_t)(addr)) + g_xbox_mem_offset)
+ 
+ /** Read/write N bytes at a flat Xbox memory address. */
+ #define MEM8(addr)   (*(volatile uint8_t  *)XBOX_PTR(addr))
