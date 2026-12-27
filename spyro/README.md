@@ -32,6 +32,7 @@ Per la traduzione basta `default.xbe`; per avviare il gioco servono tutti i file
 - `patches/xboxrecomp.patch`: finestra di memoria compatta (`XBOX_COMPACT_WINDOW`), sotto.
 - `translate.sh`: da `default.xbe` al C, in `work/spyro/gen` (codice del gioco: mai nel repository).
 - `build_linux.sh`, `host/`: programma di prova Linux. `mmio_calls.py`: registri dei dispositivi.
+- `ritaglio.py`: script Windows che ritaglia dagli archivi solo menu e primo livello, e ricostruzione qui.
 - `estrai_xbe.py`: estrazione dal disco. Prova: `python3 -I tests/spyro/test_estrai_xbe.py`.
 - `../tests/xbox/`: un piccolo programma Xbox nostro (`make_xbe.sh`), per collaudare la catena senza dati di nessuno.
 
