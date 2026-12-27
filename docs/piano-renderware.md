@@ -7,6 +7,7 @@ Stato: proposta, nessun codice scritto. Verifiche del 27 dicembre 2026.
 - **Obiettivo:** una base riusabile che, dato l'eseguibile PC di un gioco RenderWare 3.x e un pacchetto specifico del gioco, produca un VPK per Vita.
 - **Non obiettivo:** un convertitore automatico. Ogni gioco avrà firme, patch, controlli e prove proprie.
 - **Scelta principale:** il gioco e RenderWare vengono ricompilati insieme, poi si sostituiscono con codice ARM nativo solo le funzioni RenderWare che pesano di più. Le strutture in memoria restano quelle originali.
+- **Gioco pilota:** *Tony Hawk's Pro Skater 3* (PC, 2002), al posto di Pac-Man World 2. Motivi nella Fase 2.
 - **Primo passo:** uno scanner che dica se un `.exe` usa RenderWare, in quale versione e quante funzioni si riconoscono. Decide se il resto del piano ha senso.
 
 ## Cosa è stato verificato
@@ -16,6 +17,8 @@ Stato: proposta, nessun codice scritto. Verifiche del 27 dicembre 2026.
 | Molti binari RenderWare contengono stringhe come `@@(#)$Id: //RenderWare/RW36Active/...` | `tools/func_id/rw_identifier.py` di xboxrecomp | Versione e moduli si trovano senza simboli, se le stringhe ci sono |
 | xboxrecomp (MIT, con parti LGPL) classifica già le funzioni RenderWare per modulo | come sopra | Lo scanner parte da lì, non da zero |
 | Le firme a byte valgono solo fra versioni uguali: con versioni diverse ha trovato 1 funzione su 908 | `tools/symbols/rw_port.py` | Serve un database di firme per versione |
+| Esistono firme IDA pubbliche per RenderWare, ma solo 3.6.0.3 / VC7 / D3D9, senza licenza dichiarata | [renderware3-flirt](https://github.com/ifarbod/renderware3-flirt) | Non coprono il pilota (3.1 / D3D8); origine da chiarire prima di usarle |
+| La ricompilazione PC x86 + D3D8 → Vita è già riuscita: Silent Hill 3 dichiara 30 FPS stabili | [matfsouza/sh3vita](https://github.com/matfsouza/sh3vita), GPL-3.0 | Il livello L0 è realistico, anche su un gioco pesante |
 | librw (MIT) non supporta i livelli BSP, e `World::render` è commentato come "very wrong" | README e `src/world.cpp` | Non può sostituire tutto RenderWare |
 | Alcune strutture di librw differiscono dall'originale: `Texture` ha un campo che "actually not in RW", `Raster` usa interi con la nota "use bytes" | `src/rwobjects.h` | Scambiare gli oggetti fra gioco e librw non è sicuro |
 | librw ha un backend OpenGL ES 2.0 con skinning a 64 ossa e matfx | `src/gl/` | Buona base per shader e pipeline |
@@ -23,7 +26,7 @@ Stato: proposta, nessun codice scritto. Verifiche del 27 dicembre 2026.
 
 ### Non ancora verificato
 
-- **Pac-Man World 2 usa RenderWare?** Nessuna fonte trovata lo conferma. Lo deciderà lo scanner su `PMW2.exe`.
+- **`Skate3.exe` contiene le stringhe `$Id` di RenderWare?** Serve l'eseguibile. La versione 3.1 è nota dai file dati, non dal codice.
 - **Come il port attuale gestisce la memoria del gioco.** Qui il repo contiene solo il README: mancano `tools/`, `STATUS.md` e il codice.
 - **Quanto tempo di CPU passa davvero dentro RenderWare.** Senza questa misura il guadagno è un'ipotesi.
 
@@ -94,17 +97,36 @@ Limite: un gioco senza stringhe `$Id` può comunque usare RenderWare. In quel ca
 
 **Fatto quando:** dà il risultato giusto su almeno 3 giochi RenderWare noti e 3 che non lo usano.
 
-### Fase 2 – Scelta del gioco pilota
-Criteri, in ordine:
-1. copia PC posseduta dall'utente, con eseguibile non protetto;
-2. stringhe RenderWare presenti;
-3. scene leggere e poca memoria;
-4. DirectX 8 o 9 senza shader complessi;
-5. nessun port Vita nativo già esistente.
+### Fase 2 – Gioco pilota: Tony Hawk's Pro Skater 3 (PC)
 
-Se `PMW2.exe` risulta RenderWare è il pilota naturale, perché gran parte del lavoro è già fatta. Altrimenti il suo port continua per conto proprio e condivide solo `recomp/` e `runtime/`.
+Perché questo gioco:
 
-**Decisione:** se nessun gioco disponibile è *candidato*, il progetto si ferma qui.
+- **Motore confermato:** i dati PC sono flussi RenderWare 3.1 (`.bsp`, `.dff`, `.tdx`) e le texture sono native D3D8.
+- **Leggero:** le fonti sui requisiti non concordano, ma indicano circa un Pentium II/III e 32-64 MB di RAM.
+- **Eseguibile piccolo:** 1.908.736 byte, contro i 3.338.240 di `sh3.exe`, già portato su Vita con la stessa tecnica.
+- **Codice già in parte mappato:** [partymod-thps3](https://github.com/PARTYMANX/partymod-thps3) (MIT) usa oltre 200 indirizzi della versione 1.01, comprese alcune funzioni RenderWare. [thug2-thps3-level-converter](https://github.com/CanuckAussieKev/thug2-thps3-level-converter) documenta i formati e altri indirizzi.
+- **Nessun port Vita trovato** al 27 dicembre 2026, cercando su GitHub e sul web.
+
+Versione di riferimento: `Skate3.exe` inglese (USA) con patch 1.01. L'SHA-256 va preso dalla copia dell'utente.
+
+Punti delicati:
+
+- Neversoft ha aggiunto dati e funzioni propri ai settori del livello. Le sostituzioni native L2 del mondo saranno in parte specifiche di questo gioco.
+- Le texture sono tutte a 32 bit con un solo livello di dettaglio. Vanno compresse e dotate di mipmap in una preparazione su PC.
+- Il gioco richiede il disco. La protezione esatta dell'eseguibile va controllata con lo scanner; se è cifrato il pilota si ferma.
+- I filmati vanno convertiti, l'online resta escluso.
+
+Alternative scartate:
+
+| Gioco | Motivo |
+|---|---|
+| Worms 3D | [Port Vita](https://github.com/Rinnegatamante/worms-3d-vita) già pubblicato |
+| SpongeBob: Battle for Bikini Bottom | [Port Vita](https://github.com/Rinnegatamante/bfbb-vita) già pubblicato |
+| Tony Hawk's Underground 1 e 2 | Port Vita già esistenti |
+| Sonic Heroes | Riserva. Molto documentato e un [progetto Vita](https://github.com/ThanicMeme-maker/Heroes-Vita) è solo uno scheletro, ma è più pesante e la comunità lavora soprattutto sulla versione GameCube |
+| Pac-Man World 2 | RenderWare non confermato. Il suo port continua a parte |
+
+**Decisione:** se lo scanner non riconosce il motore in `Skate3.exe`, o l'eseguibile è cifrato, si passa a Sonic Heroes.
 
 ### Fase 3 – Pilota a L0
 - Prima su Linux a 32 bit, poi su Vita.
@@ -146,14 +168,16 @@ Un titolo con la **stessa versione** di RenderWare. È la vera prova che la base
 - Nel repo non entrano eseguibili, dati, C generato o byte estratti dai giochi.
 - Non si usano l'SDK RenderWare trapelato né codice che ne deriva.
 - Non si copia codice da re3/reVC: vale solo come riferimento sul fatto che librw può reggere un gioco completo.
+- I port di Silent Hill 3 sono GPL-3.0: riusarne codice obbliga a pubblicare il port con la stessa licenza. Studiarne l'approccio no.
 - Ogni gioco richiede una copia legittima, controllata tramite SHA-256.
 - Le parti LGPL di xboxrecomp (audio APU e GPU NV2A dell'Xbox) non servono per i giochi PC e restano fuori.
 
 ## Prossimi passi
 
 1. Scrivere lo scanner (Fase 1). Non richiede il codice mancante e si prova con PE sintetici.
-2. Eseguirlo su `PMW2.exe` e sugli altri giochi disponibili.
-3. Caricare il codice del port esistente (Fase 0).
+2. Eseguirlo su `Skate3.exe` 1.01 dalla copia dell'utente.
+3. Se è *candidato*, avviare la ricompilazione su Linux (Fase 3).
+4. Caricare il codice del port di Pac-Man World 2 (Fase 0), utile come base per `recomp/` e `runtime/`.
 
 ## Fonti
 
