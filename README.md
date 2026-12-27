@@ -27,7 +27,9 @@ echo 0x1101970 > work/seeds.txt
 python3 -I tools/pe2xrecomp/run_disasm.py work/PMW2_flat.exe work/disasm_flat --seeds work/seeds.txt
 python3 -I tools/pe2xrecomp/run_recomp.py work/PMW2_flat.exe work/disasm_flat --all -o work/c
 python3 -I tools/pmw2/fix_c.py work/c/recompiled.c
-Installation & Running on PlayStation Vita
+```
+
+## Installation & Running on PlayStation Vita
 Make sure ur0:data/libshacccg.suprx is extracted on your Vita via ShaRKBR33D (required for vitaGL rendering).
 
 Copy the game files from your PC installation (PMW2-1..4.dat, netdata, music, Bink) to ux0:data/pmw2/.
@@ -36,7 +38,7 @@ Install pmw2.vpk using VitaShell.
 
 Runtime logs are written to ux0:data/pmw2/journal.txt.
 
-Runtime Configuration & Build Flags
+## Runtime Configuration & Build Flags
 ux0:data/pmw2/settings.cfg — Created automatically with [display] detail=0 if missing (0 low, 1 medium default); an existing file is left untouched.
 
 ux0:data/pmw2/pcm/ — Decoded audio cache (with up to 8 MB RAM cache and full decode threshold at 256 KB, keeping larger music tracks streaming).
@@ -45,7 +47,7 @@ ux0:data/pmw2/nothread (or PMW2_NOTHREAD=1 on PC) — Disables running the rende
 
 Available build/test flags: PMW2_WIDE=1, GPU_VERTICES=1, PROFILE=1.
 
-Project Status & Open Tasks
+## Project Status & Open Tasks
 Detailed hardware test logs, Linux/emulation verification, and current progress are documented in STATUS.md.
 
 Key remaining tasks:

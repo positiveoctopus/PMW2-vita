@@ -1,0 +1,14 @@
+# Fonctions du jeu remplacées par une version écrite à la main (runtime/common/host_native.c).
+# Adresse x86, puis rôle. Vérifiées contre leur traduction par PES5_NATIVE_TEST=1 (PC).
+0089F498 _ftol2 : st(0) tronqué vers zéro dans edx:eax
+008A6FBD floor
+008C3CE0 D3DXMatrixMultiply (version SSE)
+008C39E0 D3DXVec3TransformNormal (version SSE)
+008C4DF0 D3DXQuaternionMultiply (version SSE)
+008C3A90 D3DXVec3Transform (version SSE : vecteur à 3 composantes, sortie à 4)
+008B24C3 relais de d3dx8 vers D3DXMatrixMultiply (table 0xC3F86C)
+008B3757 relais de d3dx8 vers D3DXQuaternionMultiply (table 0xC3F8AC)
+008B1ED7 relais de d3dx8 vers D3DXVec3TransformNormal (table 0xC3F878)
+008B1EB1 relais de d3dx8 vers D3DXVec3Transform (table 0xC3F864)
+0042F740 conversion d'une texture 8 bits stockée par blocs de 16 x 16 (format PS2) en lignes
+0042C360 conversion d'une texture 8 bits à palette en 32 bits (la palette reste préparée par sub_0042B9A0)

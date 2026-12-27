@@ -1,0 +1,56 @@
+# Points d'entrée observés à l'exécution : adresses de code atteintes par un appel ou un saut
+# indirect et absentes du désassemblage statique (tables de saut, rappels, cas rares de la
+# bibliothèque mathématique…). Une adresse hexadécimale par ligne. Le runtime note les
+# nouvelles dans seeds_observed.txt (work/pes5 sur PC, ux0:data/pes5 sur la Vita) :
+# rebuild_all.sh les réunit avec cette liste ; les recopier ici pour les garder.
+0x0047CA20
+0x004E98F0
+0x00533410
+0x0053FE90
+0x00569D10
+0x00569D20
+0x00569D30
+0x0056F410
+0x0057AF40
+0x00584370
+0x00584380
+0x00584390
+0x005843A0
+0x005855A0
+0x005855B0
+0x005855C0
+0x005855D0
+0x00588DA0
+0x00588DB0
+0x00588DC0
+0x00588DD0
+0x00588DE0
+0x0058F7C0
+0x00594ED0
+0x00594EE0
+0x00594EF0
+0x00594F00
+0x00594F10
+0x005C3B10
+0x005C6B40
+0x005C6B80
+0x005D9300
+0x007831B0
+0x007831F0
+0x008A14DC
+0x008A6914
+0x008A69B6
+0x00961220
+0x009613E0
+0x009B6A00
+0x009CF510
+0x00A57E50
+0x00A6F650
+0x00AC233E
+0x00AC3A50
+0x00AC60B0
+0x00ACD2A0
+0x00ACD310
+0x00ACD350
+0x00ACD370
+0x00ACD380
