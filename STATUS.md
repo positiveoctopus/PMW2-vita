@@ -249,3 +249,6 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
   Il tempo di decodifica sulla Vita non è ancora misurato (il journal lo riporta alla fine di ogni filmato).
 - **LiveArea:** icona, sfondo e pulsante da SteamGridDB, scaricati in compilazione e mai inclusi nel repository.
 - **Profiler (`PROFILE=1`):** 30 funzioni per rapporto e funzioni native riconosciute.
+- **Ottimizzazioni del thread di gioco:** sugli stessi fotogrammi di Foresta 2, su Linux, il lavoro del processore scende
+  di circa il 30% rispetto alla Build 5 (da 3,29–3,53 a 2,32–2,40 ms). Immagini uguali, salvo arrotondamenti
+  invisibili nelle texture. Il guadagno reale in FPS sulla Vita non è ancora misurato.

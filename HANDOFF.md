@@ -941,4 +941,34 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
 - Do not edit `build_vita.sh` while it runs: bash reads it as it goes.
 - Split with `split_c.py ... 1.0` (62 parts) to use all cores.
 - Private package `PMW2-build6-profile.vpk`, SHA-256 `673f8d5eb8609e722e9a4dafe8404d6cdf3f4db8fd5c962288b6fde2cd94d953`: `check_vpk.py` 0 errors.
-- **Next:** profile Forest 2 on the Vita with that package, then choose the functions to rewrite.
+  Superseded: it predates the optimizations below.
+
+### Build 6: game thread optimizations (measured on Linux, not yet run on a Vita)
+- **Owner's rule:** deliver a VPK only when an improvement over the last build has been measured.
+  Build 5 (the `beta` release) is the reference, also for stability: the owner played it up to world 2 without a crash.
+- **Repeatable comparison** (`runtime/linux`): `PMW2_STEP_US=16667` gives the game a clock that advances one frame at
+  a time. Two runs of one binary then give identical pictures, so old and new builds can be compared picture by
+  picture and measured on the same frames. `PMW2_SIZE=120x68` makes software rendering fast enough.
+  `PMW2_PROF=first:last:file` samples the game thread; read it with `tools/pmw2/prof_report.py`.
+  `tools/pmw2/probe_level.py` starts any level.
+- **Result, Forest 2 while moving, frames 1450-2550, game thread CPU per frame, x86 host:**
+  Build 5 3.29 and 3.53 ms, now 2.32 and 2.40 ms (two runs each, about -30%). The host is not an ARM CPU:
+  this shows less work, it does not predict the frame rate of a Vita.
+- **What changed:**
+  - x87 stack in local variables for the whole game (`x87_regs.py` without `--only`) and no 24-bit precision test
+    (`RECOMP_FP_NEVER_PC24`: 9 million control-word loads in a real run never asked for it).
+    51 of 51 pictures identical to the same runtime with the old translation.
+  - Native `0x00560540` (animated meshes) and `0x0055EB00` (lit meshes): bit-identical to the originals on
+    4.0 and 6.4 million vertices of real play. `0x0061F2A0` (`_ftol2`) is native too.
+  - Native `0x0057D97C` (mipmap filter) and the colour-key case of `0x00589542`: texture part of a load 3.4 times
+    faster on the host. 55 of 152,328 texture bytes differ, by rounding; the 0.00% picture differences come from it.
+  - `host_heap.c`: free blocks indexed by size. 250 to 88 ns per operation in a stress test, less fragmentation.
+  - `bf_Lock` no longer clears a new vertex buffer; the two loops over 8192 sprite lists skip the empty ones.
+  - `host_call_guest` can call our own Direct3D methods.
+- **ARM checks:** the NEON helpers of the new natives give the same bits as plain C under qemu (200,000 cases).
+- **Levels started on Linux with the new code, no stop:** Forest 1-4, Tree Tops 1-4, Snow Mountain 1-4, Lava 1 and 3,
+  Ocean 1 and 3, Ghost Island 1. Short scripted runs (1,200 to 4,800 frames), not playthroughs. Tree Tops 1 also has
+  the same pictures as Build 5 up to frame 2000 (0.00% of pixels over the threshold).
+- **Package:** `PMW2-build6.vpk`, SHA-256 `ad7de667d74ef191e250d78d94baea877adf703e3c969ccfb0b2d65462194ad6`, 0 errors in `check_vpk.py` (one warning: the title ID
+  `PMW200001` is kept so that saves and the installed bubble stay the same). Never run on a Vita.
+- **Next:** compare it with Build 5 on the Vita in Forest 2, same place, and read the journal.

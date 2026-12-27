@@ -304,9 +304,10 @@ void sub_0055EB00(void)
 static inline void bone_transform(const float *M, const float *in, float out[3])
 {
 #if defined(__ARM_NEON)
-    float32x4_t r = vmlaq_n_f32(vld1q_f32(M + 12), vld1q_f32(M), in[0]);
+    float32x4_t r = vmulq_n_f32(vld1q_f32(M), in[0]);       /* same order as the original: same rounding */
     r = vmlaq_n_f32(r, vld1q_f32(M + 4), in[1]);
     r = vmlaq_n_f32(r, vld1q_f32(M + 8), in[2]);
+    r = vaddq_f32(r, vld1q_f32(M + 12));
     vst1_f32(out, vget_low_f32(r));
     vst1q_lane_f32(out + 2, r, 2);
 #else
