@@ -3,7 +3,7 @@
 # Needs: VitaSDK ($VITASDK/bin in PATH), vitaGL; the translated code (work/c/recompiled.c, see README).
 #   runtime/vita/build_vita.sh                  # runtime + link + .vpk
 #   PROFILE=1 runtime/vita/build_vita.sh        # sampling build in work/vita-profile
-#   GPU_VERTICES=1 runtime/vita/build_vita.sh   # candidate vertex shader build
+#   GPU_VERTICES=0 runtime/vita/build_vita.sh   # lights computed by the CPU (slower)
 #   REBUILD_GUEST=1 runtime/vita/build_vita.sh  # also recompiles the game code (~10 min on 4 cores)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -24,7 +24,7 @@ mkdir -p "$OBJ" "$VINC"
 CFLAGS="-O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -fwrapv -fno-strict-aliasing $PROFILE_CFLAGS -include $VINC/recomp_cpu_reg.h"
 GUESTFLAGS="-DRECOMP_FP_NEVER_PC24 -fstrict-aliasing -include $VINC/guest_attrs.h -include work/gen/missing_decls.h -w"
 RTFLAGS="-Wall -Wno-unused-function -Wno-format -Wno-unused-variable"
-if [ "${GPU_VERTICES:-0}" = "1" ]; then
+if [ "${GPU_VERTICES:-1}" = "1" ]; then
   RTFLAGS="$RTFLAGS -DPMW2_GPU_VERTICES"
 fi
 INC="-I $VINC -I runtime/common -I runtime/port -I runtime/pmw2 -I runtime/vita -I tools/research/xboxrecomp/templates/runtime"

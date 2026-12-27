@@ -972,3 +972,21 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
 - **Package:** `PMW2-build6.vpk`, SHA-256 `ad7de667d74ef191e250d78d94baea877adf703e3c969ccfb0b2d65462194ad6`, 0 errors in `check_vpk.py` (one warning: the title ID
   `PMW200001` is kept so that saves and the installed bubble stay the same). Never run on a Vita.
 - **Next:** compare it with Build 5 on the Vita in Forest 2, same place, and read the journal.
+
+### Build 6 on a real Vita, and Build 7
+- **Owner's journal, Build 6 (14,246 frames: menu, map, Forest 1, Forest 1A, map; no crash):**
+  medians per report: Forest 1 26.9 FPS, Forest 1A 28.8 FPS (14.4 to 60), map 19.7 to 23.7 FPS in the busy part.
+  Game thread 26 to 31 ms (Build 4: 46 to 68 ms in Forest 2, another level). Longest gap when loading: map 5.0 s
+  (Build 4: 27 s), Forest 1A 8.6 s. `logo.bik`: 7.0 ms per frame, 5 of 476 dropped.
+- **Mistake in Build 6:** it was built without `GPU_VERTICES=1`, which Builds 3 to 5 had. The CPU computed the lights
+  and the renderer became the limit: 31 to 49 ms per frame, 21 to 26 of them in vertices. `build_vita.sh` now has it on
+  by default (`GPU_VERTICES=0` turns it off).
+- **Renderer changes in Build 7** (`host_d3d9_gl.c`):
+  - only about 22 of 650 drawn meshes per frame are lit; the rest is now converted in one pass, directly into GPU memory;
+  - vertices the game does not rewrite are kept converted in 12 MB of video memory, keyed by the buffer's serial
+    (journal line `ready-made vertices`). On Linux 75% of the draws of Forest 2 and 40% of Forest 1 use them;
+  - the off-screen test uses six planes (NEON) instead of eight corners;
+  - stage timings are taken in one frame out of eight: a clock read costs 0.7 us on the Vita.
+- **Checks:** pictures identical to the previous renderer on Linux (66 of Forest 2, 9 of Forest 1, and 34 with a 384 KB
+  store that recycled over 100 times). NEON off-screen test equal to the old one in 300,000 cases (qemu).
+- **Package:** `PMW2-build7.vpk`, SHA-256 `0751133ae5eda51f35dc57fdab5e4f22262026cae3bfe9c590d637cedddda78b`. Not run on a Vita yet.

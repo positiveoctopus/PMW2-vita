@@ -882,7 +882,10 @@ uint64_t g_gl_draw_ticks;   /* render thread: time executing draws and clears */
 uint64_t g_gl_t[D3D_GL_TIMINGS];
 static uint64_t s_gl_t[D3D_GL_TIMINGS];
 static uint64_t s_tmark;
-#define TMARK(i) do { uint64_t n_ = host_os_perf_counter(); s_gl_t[i] += n_ - s_tmark; s_tmark = n_; } while (0)
+/* Reading the clock costs 0.7 us on the Vita, 2-3 ms per frame with five reads per draw: time one frame in 8. */
+#define TIME_EVERY 8u
+static int s_time_frame = 1;
+#define TMARK(i) do { if (s_time_frame) { uint64_t n_ = host_os_perf_counter(); s_gl_t[i] += (n_ - s_tmark) * TIME_EVERY; s_tmark = n_; } } while (0)
 /* ---- vertex conversion ----
  * PMW2 rewrites nearly every vertex buffer each frame (all are D3DUSAGE_DYNAMIC; a cache of converted buffers
  * got no hits), so every draw is converted. Kept cheap: one compact interleaved vertex (32 bytes), converted
@@ -1008,6 +1011,7 @@ static uint8_t *resident_vertex_data(uint64_t serial, uint32_t offset, uint32_t 
     return data;
 }
 #endif
+static uint32_t s_cv_frame;           /* frames shown, for the video memory in use by the GPU */
 typedef struct { float min[3], max[3]; } DrawBounds;
 
 enum { BOUNDS_CACHE_SIZE = 2048 };
@@ -1115,23 +1119,157 @@ static DrawBounds draw_bounds(const uint8_t *positions, uint32_t stride, uint32_
     return bounds;
 }
 
-static float s_world_view[16], s_clip_matrix[16];
+static float s_world_view[16];
 static int s_clip_matrix_ready;
 
-static uint32_t bounds_outside(const DrawBounds *bounds, const float *M) {
-    const float *mn = bounds->min, *mx = bounds->max;
-    uint32_t all_out = 63;
-    for (int c = 0; c < 8 && all_out; c++) {
-        float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2], v[4];
-        for (int k = 0; k < 4; k++) v[k] = x * M[k] + y * M[4 + k] + z * M[8 + k] + M[12 + k];
-        uint32_t o = (v[0] < -v[3]) | (v[0] > v[3]) << 1 | (v[1] < -v[3]) << 2 | (v[1] > v[3]) << 3 | (v[2] < 0) << 4 | (v[2] > v[3]) << 5;
-        all_out &= o;
+/* The six sides of the view as planes: p is outside side k when x[k]*p.x + y[k]*p.y + z[k]*p.z + w[k] < 0. */
+typedef struct { float x[8], y[8], z[8], w[8]; } ClipPlanes;
+
+static void clip_planes(ClipPlanes *planes, const float *M) {
+    float *rows[4] = { planes->x, planes->y, planes->z, planes->w };
+    for (int r = 0; r < 4; r++) {
+        const float *m = M + 4 * r;
+        float *out = rows[r];
+        out[0] = m[3] + m[0]; out[1] = m[3] - m[0];
+        out[2] = m[3] + m[1]; out[3] = m[3] - m[1];
+        out[4] = m[2];        out[5] = m[3] - m[2];
+        out[6] = out[7] = 0.0f;
     }
-    return all_out;
+}
+
+/* Whole box outside one side: the box corner farthest inside that side is outside too. */
+static int bounds_outside(const DrawBounds *bounds, const ClipPlanes *p) {
+    const float *mn = bounds->min, *mx = bounds->max;
+#if defined(__ARM_NEON)
+    uint32x4_t out = vdupq_n_u32(0);
+    for (int i = 0; i < 8; i += 4) {
+        float32x4_t x = vld1q_f32(p->x + i), y = vld1q_f32(p->y + i), z = vld1q_f32(p->z + i);
+        float32x4_t d = vaddq_f32(vld1q_f32(p->w + i), vmaxq_f32(vmulq_n_f32(x, mn[0]), vmulq_n_f32(x, mx[0])));
+        d = vaddq_f32(d, vmaxq_f32(vmulq_n_f32(y, mn[1]), vmulq_n_f32(y, mx[1])));
+        d = vaddq_f32(d, vmaxq_f32(vmulq_n_f32(z, mn[2]), vmulq_n_f32(z, mx[2])));
+        out = vorrq_u32(out, vcltq_f32(d, vdupq_n_f32(0.0f)));
+    }
+    uint32x2_t any = vorr_u32(vget_low_u32(out), vget_high_u32(out));
+    return (vget_lane_u32(any, 0) | vget_lane_u32(any, 1)) != 0;
+#else
+    for (int k = 0; k < 6; k++) {
+        float d = p->w[k];
+        d += p->x[k] * (p->x[k] > 0 ? mx[0] : mn[0]);
+        d += p->y[k] * (p->y[k] > 0 ? mx[1] : mn[1]);
+        d += p->z[k] * (p->z[k] > 0 ? mx[2] : mn[2]);
+        if (d < 0.0f) return 1;
+    }
+    return 0;
+#endif
+}
+
+
+static ClipPlanes s_clip_planes;
+
+/* ---- ready-made vertices ----
+ * About half of a level's vertices belong to buffers the game does not rewrite between frames. From their
+ * second use on, their converted form stays in video memory and is drawn from there.
+ * The buffer's serial changes at every unlock and allocation, so an entry can never show old contents.
+ * Two halves: when one is full the other is emptied, but only once the GPU can no longer be reading it. */
+#define CV_HALF (6u << 20)
+#define CV_ENTRIES 4096u
+#define CV_DRAIN_FRAMES 5u           /* more than the frames vitaGL keeps in flight */
+typedef struct { uint64_t serial, format; uint32_t address, stride, count, data, generation; } CVEntry;
+static CVEntry s_cv[CV_ENTRIES];
+static uint8_t *s_cv_data;
+static int s_cv_state;               /* 0 not allocated, 1 ready, -1 no memory */
+static uint32_t s_cv_half, s_cv_used, s_cv_generation = 2, s_cv_switch, s_cv_switching;
+static uint32_t s_cv_hits, s_cv_stores, s_cv_other, s_cv_switches;
+
+/* Returns the converted vertices, or a place to convert them to (*store = 1), or NULL. */
+static CV *cv_lookup(uint64_t serial, uint64_t format, uint32_t address, uint32_t stride, uint32_t count, int *store) {
+    *store = 0;
+    if (!serial || !format || s_cv_state < 0) return NULL;
+    if (!s_cv_state) {
+#ifdef __vita__
+        s_cv_data = vglAlloc(2u * CV_HALF, VGL_MEM_VRAM);
+#else
+        s_cv_data = malloc(2u * CV_HALF);
+#endif
+        s_cv_state = s_cv_data ? 1 : -1;
+        host_log("  ready-made vertices: %s", s_cv_data ? "12 MB of video memory" : "no video memory, disabled");
+        if (!s_cv_data) return NULL;
+    }
+    uint32_t hash = (uint32_t)serial * 2654435761u ^ (address >> 2) * 2246822519u ^ count * 3266489917u
+        ^ (uint32_t)format ^ (uint32_t)(format >> 32) * 31u;
+    CVEntry *e = &s_cv[(hash ^ (hash >> 16)) & (CV_ENTRIES - 1u)];
+    /* Generation g lives in half g & 1; only the last two are kept, the older one not while it drains. */
+    int seen = e->serial == serial && e->format == format && e->address == address &&
+               e->stride == stride && e->count == count;
+    if (seen && e->generation && (e->generation == s_cv_generation ||
+                                  (!s_cv_switching && e->generation == s_cv_generation - 1u))) {
+        ++s_cv_hits;
+        return (CV *)(s_cv_data + e->data);
+    }
+    if (!seen) {                     /* first use: only remember it, and the frame */
+        *e = (CVEntry){ serial, format, address, stride, count, s_cv_frame, 0 };
+        return NULL;
+    }
+    if (!e->generation && e->data == s_cv_frame) return NULL;   /* several passes of a mesh made for this frame */
+    uint32_t bytes = count * (uint32_t)sizeof(CV);
+    if (bytes > CV_HALF / 4u) return NULL;
+    if (bytes > CV_HALF - s_cv_used) {
+        if (!s_cv_switching) { s_cv_switching = 1; s_cv_switch = s_cv_frame; }
+        if (s_cv_frame - s_cv_switch < CV_DRAIN_FRAMES) return NULL;
+        s_cv_switching = 0;
+        ++s_cv_generation;
+        ++s_cv_switches;
+        s_cv_half ^= 1u;
+        s_cv_used = 0;
+    }
+    e->data = s_cv_half * CV_HALF + s_cv_used;
+    e->generation = s_cv_generation;
+    s_cv_used += bytes;
+    ++s_cv_stores;
+    *store = 1;
+    return (CV *)(s_cv_data + e->data);
+}
+
+/* The usual layouts, in one pass that writes each output word once and in order (the destination is
+ * uncached memory on the Vita). format: what cv_format() found. */
+static uint64_t cv_format(const Layout *L, const uint32_t *stage0, const uint32_t *stage1) {
+    const Attr *p = &L->a[A_POS], *c = &L->a[A_COLOR0];
+    const Attr *t[2] = { &L->a[A_TEX0 + (stage0[11] & 7u)], &L->a[A_TEX0 + (stage1[11] & 7u)] };
+    if ((p->type != 2 && p->type != 3) || p->offset > 255u) return 0;
+    if (c->present && (c->stream != p->stream || c->type != 4 || c->offset > 255u)) return 0;
+    uint64_t f = 1u | p->offset << 1;
+    f |= (uint64_t)(c->present ? 256u | c->offset : 0u) << 9;
+    for (int i = 0; i < 2; i++) {
+        if (t[i]->present && (t[i]->stream != p->stream || t[i]->type != 1 || t[i]->offset > 255u)) return 0;
+        f |= (uint64_t)(t[i]->present ? 256u | t[i]->offset : 0u) << (18 + 9 * i);
+    }
+    return f;
+}
+static void cv_convert(CV *out, const uint8_t *vertex, uint32_t stride, uint32_t count, uint64_t format) {
+    static const float zero[2];
+    static const uint32_t white = 0xFFFFFFFFu;
+    uint32_t c = (uint32_t)(format >> 9) & 511u, t0 = (uint32_t)(format >> 18) & 511u, t1 = (uint32_t)(format >> 27) & 511u;
+    const uint8_t *pos = vertex + ((format >> 1) & 255u);
+    const uint8_t *col = c ? vertex + (c & 255u) : (const uint8_t *)&white;
+    const uint8_t *tex0 = t0 ? vertex + (t0 & 255u) : (const uint8_t *)zero;
+    const uint8_t *tex1 = t1 ? vertex + (t1 & 255u) : (const uint8_t *)zero;
+    uint32_t cs = c ? stride : 0, s0 = t0 ? stride : 0, s1 = t1 ? stride : 0;
+    for (; count; count--, out++, pos += stride, col += cs, tex0 += s0, tex1 += s1) {
+        uint32_t w[8], x;
+#if defined(__ARM_NEON)
+        __builtin_prefetch(pos + 4u * stride);
+#endif
+        memcpy(w, pos, 12);
+        memcpy(&x, col, 4);
+        w[3] = (x & 0xFF00FF00u) | ((x >> 16) & 0xFFu) | ((x & 0xFFu) << 16);
+        memcpy(w + 4, tex0, 8);
+        memcpy(w + 6, tex1, 8);
+        memcpy(out, w, 32);
+    }
 }
 
 static void exec_draw(const CmdDraw *c, const uint8_t *base) {
-    s_tmark = host_os_perf_counter();
+    if (s_time_frame) s_tmark = host_os_perf_counter();
     Layout L = c->L;
     GLenum mode = c->mode;
     uint32_t nv = c->nv, count = c->count, first = 0;
@@ -1165,16 +1303,18 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         s_clip_matrix_ready = 0;
     }
     const float *WV = s_world_view;
+    CV *ready = NULL;                /* vertices already converted, in memory the GPU can read */
     if (!L.rhw && count >= 4 && c->visibility_check != 1) {
         int padded = positions_ready || (bounds_stride >= 16 && a->offset <= bounds_stride - 16);
         DrawBounds bounds = draw_bounds(positions, bounds_stride, count, padded,
                                         positions_ready ? 0 : c->bounds_serial);
         if (!s_clip_matrix_ready) {
-            mat_mul(WV, T->proj, s_clip_matrix);
+            float clip[16];
+            mat_mul(WV, T->proj, clip);
+            clip_planes(&s_clip_planes, clip);
             s_clip_matrix_ready = 1;
         }
-        const float *M = s_clip_matrix;
-        uint32_t all_out = bounds_outside(&bounds, M);
+        int all_out = bounds_outside(&bounds, &s_clip_planes);
         if (c->visibility_check >= 2 && !!all_out != (c->visibility_check == 2))
             host_fatal("early visibility differs from render visibility");
         TMARK(D3D_GL_VISIBILITY);
@@ -1210,6 +1350,20 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
     }
     if (!native_data) {
 #endif
+    if (!lit) {
+        uint64_t format = cv_format(&L, R->tss[0], R->tss[1]);
+        int stream = L.a[A_POS].stream, store = 0;
+        if (format) {
+            ready = cv_lookup(c->bounds_serial, format, c->soff[stream], sstride[stream], count, &store);
+#ifdef __vita__
+            if (!ready) { ready = vglAllocFromScratch(sizeof(CV) * count); store = 1; ++s_cv_other; }
+#else
+            if (!ready) { ready = s_vtx; store = 1; ++s_cv_other; }
+#endif
+            if (ready && store) cv_convert(ready, STREAM(stream), sstride[stream], count, format);
+        }
+    }
+    if (!ready) {
     if (!positions_ready) conv_pos(s_vtx, positions, position_stride, count, position_type);
     a = &L.a[A_COLOR0];
     if (a->present) conv_color(&s_vtx[0].c0, sizeof(CV) / 4, SRC(a), sstride[a->stream], count, a->type);
@@ -1218,6 +1372,7 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         a = &L.a[A_TEX0 + (R->tss[t][11] & 7u)];
         if (a->present) conv_tex(s_vtx, t, SRC(a), sstride[a->stream], count, a->type);
         else for (uint32_t i = 0; i < count; i++) { s_vtx[i].t[t][0] = 0; s_vtx[i].t[t][1] = 0; }
+    }
     }
 #if defined(__vita__) && defined(PMW2_GPU_VERTICES)
     }
@@ -1324,17 +1479,18 @@ static void exec_draw(const CmdDraw *c, const uint8_t *base) {
         }
     }
     TMARK(D3D_GL_STATE);
-    const char *vbase = (const char *)s_vtx;
+    const char *vbase = (const char *)(ready ? ready : s_vtx);
 #ifdef __vita__
     void *gv = NULL;
 #ifdef PMW2_GPU_VERTICES
     gv = gpu_data;
 #endif
-    if (!gv) gv = vglAllocFromScratch(sizeof(CV) * count);
+    if (!gv) gv = ready ? ready : vglAllocFromScratch(sizeof(CV) * count);
     if (!gv) return;
 #ifdef PMW2_GPU_VERTICES
     if (!native_data)
 #endif
+    if (!ready)
         memcpy(gv, s_vtx, sizeof(CV) * count);
     if (!s_scratch_vbo) { glGenBuffers(1, &s_scratch_vbo); glGenBuffers(1, &s_scratch_ibo); }
     glBindBuffer(GL_ARRAY_BUFFER, s_scratch_vbo);
@@ -1781,12 +1937,13 @@ static unsigned early_visibility(const CmdDraw *draw, uint32_t first, const uint
     }
     const float *world = g_d3d.xf[256], *view = g_d3d.xf[2], *proj = g_d3d.xf[3];
     static uint32_t last_serial;
-    static float clip[16];
+    static ClipPlanes planes;
     static uint32_t transform_id;
     if (!transform_id || last_serial != g_d3d_transform_serial) {
-        float world_view[16];
+        float world_view[16], clip[16];
         mat_mul(world, view, world_view);
         mat_mul(world_view, proj, clip);
+        clip_planes(&planes, clip);
         last_serial = g_d3d_transform_serial;
         if (++transform_id == 0) {
             /* Discard decisions before the counter reuses an identifier. */
@@ -1795,7 +1952,7 @@ static unsigned early_visibility(const CmdDraw *draw, uint32_t first, const uint
         }
     }
     if (cache[i].transform_id != transform_id) {
-        cache[i].decision = bounds_outside(&cache[i].bounds, clip) ? 2 : 1;
+        cache[i].decision = bounds_outside(&cache[i].bounds, &planes) ? 2 : 1;
         cache[i].transform_id = transform_id;
     }
     if (cache[i].decision == 2) {
@@ -1945,25 +2102,22 @@ void d3d_gl_draw(uint32_t type, int32_t base_vertex, uint32_t min_index, uint32_
 
 static void exec_arena(Arena *a) {
     s_matrix_state = NULL;
+    uint64_t list_start = host_os_perf_counter(), flips = 0;
     for (uint32_t o = 0; o < a->len;) {
         const CmdHdr *h = (const CmdHdr *)(a->buf + o);
         switch (h->type) {
         case CMD_DRAW: {
             const CmdDraw *c = (const CmdDraw *)h;
-            uint64_t t0 = host_os_perf_counter();
             R = (const RState *)(a->buf + c->state);
             M = (const RMaterialTex *)(a->buf + c->material);
             T = (const RTransforms *)(a->buf + c->transforms);
             RL = (const RLights *)(a->buf + c->lights);
             exec_draw(c, a->buf);
-            g_gl_draw_ticks += host_os_perf_counter() - t0;
             break; }
         case CMD_CLEAR: {
             const CmdClear *c = (const CmdClear *)h;
-            uint64_t t0 = host_os_perf_counter();
             R = (const RState *)(a->buf + c->state);
             exec_clear(c->count, a->buf + c->rects, c->flags, c->color, c->z, c->stencil);
-            g_gl_draw_ticks += host_os_perf_counter() - t0;
             break; }
         case CMD_FREE_VERTEX: host_free(((const CmdFreeVertex *)h)->address); break;
         case CMD_RELTEX: release_texture_now(((const CmdRelTex *)h)->i); break;
@@ -1977,6 +2131,9 @@ static void exec_arena(Arena *a) {
             if (present->frame % 120u == 0 && (s_bounds_hits || s_bounds_misses)) {
                 host_log("  visibility bounds: %u reused, %u scanned, %llu vertex reads avoided",
                          s_bounds_hits, s_bounds_misses, (unsigned long long)s_bounds_vertices);
+                host_log("  ready-made vertices: %u draws, %u stored, %u converted, half used %u KiB, %u switches",
+                         s_cv_hits, s_cv_stores, s_cv_other, s_cv_used >> 10, s_cv_switches);
+                s_cv_hits = s_cv_stores = s_cv_other = 0;
                 s_bounds_hits = s_bounds_misses = 0;
                 s_bounds_vertices = 0;
             }
@@ -1993,12 +2150,17 @@ static void exec_arena(Arena *a) {
             s_rendered_frame = present->frame + 1u;
             if ((s_rendered_frame % 600u) == 0u) pmw2_cpu_report();
 #endif
-            g_gl_swap_ticks += host_os_perf_counter() - t0;
+            uint64_t flip = host_os_perf_counter() - t0;
+            g_gl_swap_ticks += flip;
+            flips += flip;
+            s_time_frame = (present->frame + 1u) % TIME_EVERY == 0;
+            ++s_cv_frame;
             break; }
         default: break;
         }
         o += h->size;
     }
+    g_gl_draw_ticks += host_os_perf_counter() - list_start - flips;
     a->len = 0;
     a->state = a->material = a->transforms = a->vertex_bytes = 0;
     __atomic_store_n(&s_completed_epoch, a->epoch, __ATOMIC_RELEASE);

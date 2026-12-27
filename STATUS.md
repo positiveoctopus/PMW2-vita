@@ -252,3 +252,9 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
 - **Ottimizzazioni del thread di gioco:** sugli stessi fotogrammi di Foresta 2, su Linux, il lavoro del processore scende
   di circa il 30% rispetto alla Build 5 (da 3,29–3,53 a 2,32–2,40 ms). Immagini uguali, salvo arrotondamenti
   invisibili nelle texture. Il guadagno reale in FPS sulla Vita non è ancora misurato.
+
+## Build 7 — renderer (da provare su Vita)
+- **Build 6 sulla Vita vera:** nessun crash in 14.246 fotogrammi; Foresta 1A 28,8 FPS (mediana), mappa 20-24 FPS;
+  caricamento della mappa da 27 a 5 secondi. Il limite era il disegno, perché mancavano le luci calcolate dalla GPU.
+- **Build 7:** luci di nuovo sulla GPU, geometria fissa conservata in memoria video, meno lavoro per ogni oggetto.
+  Immagini identiche su Linux; guadagno in FPS sulla Vita da misurare.
