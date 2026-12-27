@@ -3,3 +3,4 @@ work/
 game/*
 !game/LEGGIMI.txt
 games/demo*/
+xbox_kernel.log
