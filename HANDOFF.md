@@ -917,3 +917,28 @@ Private package `PMW2-fps-input-loading-stable.vpk`. SHA-256 `2c8b5ecf4849ecba30
   - **100% safe fallback:** when `.mp4` is missing or `SceAvPlayer` fails, `_BinkOpen@8` immediately returns `0` (identical to Build 4).
   - Unit-tested NV12->BGRA/RGBA/RGB565/24bpp converter + stem extractor (100% pass). Includes Windows `ffmpeg` conversion script `convert_bink_to_vita_mp4.bat`.
 - **Build 5 artifact:** `pmw2.vpk` (`7836827` bytes, SHA-256 `9e31666261cc6ec46b811598508bf58189c512a2741e252d4cab14a99b997543`), passes `check_vpk.py` (0 errors) and `check_vpk_contents.py` (OK, 6 entries). **NOT yet measured on real PS Vita hardware.**
+
+
+### Build 6: original .bik movies, SteamGridDB LiveArea, better profiler (not yet run on a Vita)
+- **Working branch:** `claude/admiring-shannon-kviq73` holds `main` merged with `claude/pmw2-port`.
+- **The owner lost the files on their PC.** The GitHub `beta` release may be the only copy of the game archive.
+  Never delete it without the owner having a backup.
+- **Movies without conversion** (`runtime/pmw2/host_pmw2_bik.c`): FFmpeg n7.1.6 reduced to the Bink demuxer and
+  decoders (`tools/pmw2/build_ffmpeg_bink.sh`, LGPL parts only, source fetched at build time) plays
+  `Bink/*.bik` directly. A worker thread keeps six frames and up to 2.7 s of sound ahead. Sound goes through
+  `host_audio_mix` (`g_host_audio_extra`) and is the clock; late frames are dropped. A converted `.mp4` in
+  `bink/` still has priority on the Vita (SceAvPlayer, never run on hardware) and falls back to the `.bik`.
+  - FFmpeg's stock FFT tables take 16 MB of BSS; the script removes the sizes above 8192 (17.1 to 0.4 MB in a link test).
+  - Linux: 150 frames each of intro, ending and preend identical to the system FFmpeg; NEON and C colour
+    conversion identical on 40,000 rows (qemu); `logo.bik` 15.89 s for 15.88 s, also looping, with a slow game
+    and without a mixer; ASan/UBSan clean. In the game, logo, nvidia and intro play with sound.
+  - Not measured: decode time per frame on the Vita. `BinkClose` logs it (`bik: ... ms each`).
+  - The game requests `bink\...`; on Linux add a symlink `game/data/bink -> Bink`. `hip.bik` and `lsp.bik` are not
+    part of the PC game: the game skips them.
+- **LiveArea** (`tools/pmw2/make_livearea.py`): artwork downloaded from SteamGridDB at build time, never committed.
+- **Profiler:** 30 functions per report instead of 12, native overrides reported under their own address, and a
+  sampler priority above the game's threads.
+- Do not edit `build_vita.sh` while it runs: bash reads it as it goes.
+- Split with `split_c.py ... 1.0` (62 parts) to use all cores.
+- Private package `PMW2-build6-profile.vpk`, SHA-256 `673f8d5eb8609e722e9a4dafe8404d6cdf3f4db8fd5c962288b6fde2cd94d953`: `check_vpk.py` 0 errors.
+- **Next:** profile Forest 2 on the Vita with that package, then choose the functions to rewrite.

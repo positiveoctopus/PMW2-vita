@@ -83,6 +83,9 @@ static int crossed(uint32_t from, uint32_t to, uint32_t off, int wrapped) {
 }
 
 /* Remplit `out` (stéréo 16 bits entrelacé) avec `frames` trames à `out_rate` Hz. */
+/* Optional extra source added to every mixed block (PMW2: the sound of its movies). */
+void (*g_host_audio_extra)(float *acc, int frames, int out_rate);
+
 void host_audio_mix(int16_t *out, int frames, int out_rate) {
     static float acc[8192 * 2];
     if (frames > 8192) frames = 8192;
@@ -126,6 +129,7 @@ void host_audio_mix(int16_t *out, int frames, int out_rate) {
         }
         host_lock_leave(s_lock);
     }
+    if (g_host_audio_extra) g_host_audio_extra(acc, frames, out_rate);
     for (int k = 0; k < frames * 2; k++) {
         float v = acc[k];
         out[k] = (int16_t)(v > 32767.f ? 32767 : v < -32768.f ? -32768 : (int)v);

@@ -61,16 +61,18 @@ RT="runtime/common/host_runtime.c runtime/common/host_heap.c runtime/common/host
     runtime/port/host_port_main.c runtime/port/host_port_imports.c runtime/port/host_port_kernel32.c
     runtime/port/host_port_files.c runtime/port/host_port_user32.c runtime/port/host_port_system.c
     runtime/port/host_port_dinput8.c runtime/port/host_port_net.c
-    runtime/pmw2/host_pmw2.c runtime/pmw2/host_pmw2_input.c runtime/pmw2/host_pmw2_prompts.c runtime/pmw2/host_d3d9.c runtime/pmw2/gen_d3d9_stubs.c runtime/pmw2/host_d3d9_gl.c runtime/pmw2/host_d3d9_gpu_vertices.c runtime/pmw2/host_pmw2_ogg.c runtime/pmw2/host_pmw2_fastload.c runtime/pmw2/host_pmw2_fastmath.c runtime/pmw2/host_pmw2_bink.c
+    runtime/pmw2/host_pmw2.c runtime/pmw2/host_pmw2_input.c runtime/pmw2/host_pmw2_prompts.c runtime/pmw2/host_d3d9.c runtime/pmw2/gen_d3d9_stubs.c runtime/pmw2/host_d3d9_gl.c runtime/pmw2/host_d3d9_gpu_vertices.c runtime/pmw2/host_pmw2_ogg.c runtime/pmw2/host_pmw2_fastload.c runtime/pmw2/host_pmw2_fastmath.c runtime/pmw2/host_pmw2_bink.c runtime/pmw2/host_pmw2_bik.c
     runtime/vita/host_os_vita.c runtime/vita/host_pad_vita.c runtime/vita/host_vita_main.c
     runtime/vita/cpu_placement.c
     runtime/vita/host_emutls_vita.c runtime/vita/host_audio_vita.c runtime/vita/host_gfx_vita.c runtime/vita/host_profile_vita.c
     work/gen/patch_imports.c"
+bash tools/pmw2/build_ffmpeg_bink.sh vita
+INC="$INC -I work/ffmpeg/vita/include"
 for f in $RT; do
   $CC $CFLAGS $INC $RTFLAGS -c $f -o $OBJ/rt_$(basename $f .c).o
 done
 echo "link..."
-LIBS="-lvorbisfile -lvorbis -logg -lvitaGL -lvitashark -lSceShaccCgExt -lmathneon -lSceShaccCg_stub -ltaihen_stub -lSceKernelDmacMgr_stub \
+LIBS="-Lwork/ffmpeg/vita/lib -lavformat -lavcodec -lavutil -lvorbisfile -lvorbis -logg -lvitaGL -lvitashark -lSceShaccCgExt -lmathneon -lSceShaccCg_stub -ltaihen_stub -lSceKernelDmacMgr_stub \
     -lSceGxm_stub -lSceDisplay_stub -lSceCommonDialog_stub -lSceAppMgr_stub -lSceAppUtil_stub -lSceCtrl_stub \
     -lSceLibKernel_stub -lSceSysmem_stub -lSceKernelThreadMgr_stub -lSceProcessmgr_stub \
     -lSceIofilemgr_stub -lSceRtc_stub -lScePower_stub -lSceAudio_stub -lSceTouch_stub -lSceAvPlayer_stub_weak -lSceSysmodule_stub \
@@ -94,9 +96,9 @@ arm-vita-eabi-size $OUT/pmw2.elf
 echo ".vpk..."
 vita-elf-create $OUT/pmw2.elf $OUT/pmw2.velf > /dev/null
 vita-make-fself -c $OUT/pmw2.velf $OUT/eboot.bin > /dev/null
-if [ ! -f "$OUT/sce_sys/icon0.png" ]; then
-  python3 -I tools/vita_gates/make_placeholder_assets.py "$OUT/sce_sys"
-fi
+# LiveArea artwork from SteamGridDB (needs Pillow and network the first time); plain images without it.
+python3 -I tools/pmw2/make_livearea.py "$OUT/sce_sys" work/livearea \
+  || python3 -I tools/vita_gates/make_placeholder_assets.py "$OUT/sce_sys"
 vita-mksfoex -s TITLE_ID=PMW200001 -s APP_VER=01.00 -d ATTRIBUTE2=12 "Pac-Man World 2" $OUT/param.sfo
 EXTRA_VPK_ARGS=()
 if [ "${PMW2_BUNDLE_FLAT_EXE:-0}" = "1" ] && [ -f work/PMW2_flat.exe ]; then

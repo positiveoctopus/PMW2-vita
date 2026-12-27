@@ -56,6 +56,6 @@ Performance tuning on Vita hardware to reach a steady 30 FPS in levels (animated
 
 Render-to-texture effects.
 
-Bink video playback (.bik 640×480 @ 29.97 fps, 48 kHz audio — planned conversion to H.264 + AAC during build for hardware decoding via sceAvPlayer on Vita).
+Measuring the software `.bik` playback on Vita hardware (the original files play directly, no conversion needed).
 
 Replacing the 64 unread CRT _adj_fdiv_* stubs (0x625094–0x625512) with native implementations.

@@ -32,3 +32,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 This license covers the port's own source. Third-party components are listed in THIRD_PARTY.md.
+
+FFmpeg (https://ffmpeg.org), LGPL 2.1 or later: the Bink demuxer and decoders, fetched and built by
+tools/pmw2/build_ffmpeg_bink.sh with its FFT tables reduced; linked statically into the packages.
+
+LiveArea artwork: SteamGridDB users Meepmeep189, Tarrmantis and cRVD12, downloaded by
+tools/pmw2/make_livearea.py when a package is built; not included here.

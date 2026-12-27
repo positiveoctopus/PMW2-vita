@@ -10,7 +10,7 @@
 
 #define PROFILE_HASH_BITS 14u
 #define PROFILE_SLOTS (1u << PROFILE_HASH_BITS)
-#define PROFILE_TOP 12u
+#define PROFILE_TOP 30u
 #define PROFILE_INTERVAL_US 5000000u
 
 typedef struct {
@@ -111,7 +111,8 @@ static int sample_game(SceSize args, void *argp) {
 void host_profile_start(void *game_cpu) {
     s_game_cpu = game_cpu;
     s_game_thread = sceKernelGetThreadId();
-    s_sampler = sceKernelCreateThread("pmw2_profile", sample_game, 0x10000100, 16 << 10, 0, 0, NULL);
+    /* Above the game's threads (159): samples stay evenly spaced when every core is busy. */
+    s_sampler = sceKernelCreateThread("pmw2_profile", sample_game, 120, 16 << 10, 0, 0, NULL);
     if (s_sampler >= 0) {
         __atomic_store_n(&s_sampling, 1, __ATOMIC_RELEASE);
         if (sceKernelStartThread(s_sampler, 0, NULL) >= 0) {

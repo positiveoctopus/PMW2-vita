@@ -1,6 +1,6 @@
 /* PMW2-specific imports and stubs for the portable layer (runtime/port).
  *   dsound.dll!DirectSoundCreate8 -> the emulated IDirectSound8 (runtime/common/host_dsound.c)
- *   binkw32.dll                   -> no movie yet: BinkOpen fails, so the game skips its videos
+ *   binkw32.dll                   -> movies from the game's .bik files (host_pmw2_bink.c, host_pmw2_bik.c)
  *   patch.dll!#1 (dummy1)         -> never called (it only makes Windows load patch.dll)
  *   comctl32.dll!InitCommonControls
  * plus rc_bad_target (calls to junk addresses in the translation, see tools/pmw2/fix_c.py). */
@@ -18,8 +18,7 @@ static void w_DirectSoundCreate8(void) {
 static void w_InitCommonControls(void) { STDCALL_RET(0, 0); }
 static void w_patch_dummy1(void) { CDECL_RET(0); }
 
-/* Bink: hardware H.264 + AAC playback via SceAvPlayer on Vita (host_pmw2_bink.c),
- * with instant safe fallback (return 0) whenever the matching .mp4 is absent. */
+/* Bink: the game's .bik files, or a converted .mp4 when there is one (host_pmw2_bink.c). */
 void pmw2_bink_open_8(void);
 void pmw2_bink_close_4(void);
 void pmw2_bink_set_volume_12(void);

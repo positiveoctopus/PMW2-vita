@@ -1,4 +1,7 @@
-/* Hardware Bink (.bik -> .mp4) movie playback for PMW2 on PlayStation Vita.
+/* The game's Bink calls. Movies play from the game's own .bik files (software, host_pmw2_bik.c). On the Vita, a
+ * converted .mp4 next to them is optional and is then used instead, with the hardware decoder:
+ *
+ * Hardware Bink (.bik -> .mp4) movie playback for PMW2 on PlayStation Vita.
  *
  * Uses Sony's hardware H.264 + AAC decoder (SceAvPlayer via SCE_SYSMODULE_AVPLAYER).
  * For any guest call BinkOpen("bink\\<name>.bik", flags), we look for a converted
@@ -6,9 +9,9 @@
  *   ux0:data/pmw2/bink/<name>.mp4   (plus lowercase / Bink/ variants)
  *
  * Safety & Fallback Guarantee:
- *   - If no matching .mp4 exists, or if SceAvPlayer fails to load/init/open,
- *     _BinkOpen@8 immediately returns 0 (identical to Build 4: movie is skipped
- *     cleanly with zero crash risk and zero extra memory consumed).
+ *   - If no matching .mp4 exists, or if SceAvPlayer fails to load/init/open, the
+ *     original .bik plays; if that cannot be opened either, _BinkOpen@8 returns 0
+ *     and the game skips the movie.
  *   - Video frames are allocated from Vita's dedicated PHYCONT pool (26 MiB,
  *     unused by vitaGL) with automatic CDRAM fallback and tracked SceUID cleanup.
  *   - Audio is pumped on a dedicated lightweight thread (CPU mask 0x70000, works
@@ -18,6 +21,7 @@
 
 #include "host_port.h"
 #include "host_os.h"
+#include "host_pmw2_bik.h"
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -229,6 +233,87 @@ void pmw2_bink_extract_stem(const char *guest_path, char *out_stem, size_t out_s
     if (len >= out_sz) len = out_sz - 1;
     memcpy(out_stem, base, len);
     out_stem[len] = '\0';
+}
+
+/* =========================================================================
+ * The original .bik files (all platforms). The game reads the first fields of
+ * its HBINK: Width, Height, Frames, FrameNum, .., FrameRate, FrameRateDiv.
+ * ========================================================================= */
+static uint32_t s_bik_va;
+
+static void bik_close(void)
+{
+    if (!s_bik_va) return;
+    pmw2_bik_close();
+    host_free(s_bik_va);
+    s_bik_va = 0;
+}
+
+static uint32_t bik_open(const char *guest_path)
+{
+    char path[512];
+    BikInfo in;
+    bik_close();
+    host_port_map_path(guest_path, path, sizeof path);
+    if (!pmw2_bik_open(path, &in)) {
+        host_log("  BinkOpen(\"%s\") -> cannot play %s, movie skipped", guest_path, path);
+        return 0;
+    }
+    s_bik_va = host_alloc(0x400u, 1);
+    if (!s_bik_va) { pmw2_bik_close(); return 0; }
+    MEM32(s_bik_va + 0x00u) = in.width;
+    MEM32(s_bik_va + 0x04u) = in.height;
+    MEM32(s_bik_va + 0x08u) = in.frames;
+    MEM32(s_bik_va + 0x0Cu) = 1u;
+    MEM32(s_bik_va + 0x14u) = in.rate_num;
+    MEM32(s_bik_va + 0x18u) = in.rate_den;
+    host_log("  BinkOpen(\"%s\") -> %ux%u, %u frames at %.2f fps, decoded from the .bik", guest_path,
+             in.width, in.height, in.frames, (double)in.rate_num / in.rate_den);
+    return s_bik_va;
+}
+
+/* 1: the call concerned a .bik movie and is done */
+static int bik_call_close(void)
+{
+    if (!s_bik_va || ARG(0) != s_bik_va) return 0;
+    bik_close();
+    STDCALL_RET(1, 0);
+    return 1;
+}
+static int bik_call_volume(void)
+{
+    if (!s_bik_va || ARG(0) != s_bik_va) return 0;
+    pmw2_bik_volume((int32_t)ARG(2));
+    STDCALL_RET(3, 0);
+    return 1;
+}
+static int bik_call_wait(void)
+{
+    if (!s_bik_va || ARG(0) != s_bik_va) return 0;
+    uint32_t no = pmw2_bik_poll();
+    if (no) MEM32(s_bik_va + 0x0Cu) = no;
+    else host_os_sleep_ms(1);
+    STDCALL_RET(1, no ? 0 : 1);
+    return 1;
+}
+static int bik_call_next(void)
+{
+    if (!s_bik_va || ARG(0) != s_bik_va) return 0;
+    /* only a looping movie goes on after its last frame */
+    if (MEM32(s_bik_va + 0x0Cu) >= MEM32(s_bik_va + 0x08u)) {
+        MEM32(s_bik_va + 0x0Cu) = 1u;
+        pmw2_bik_rewind();
+    }
+    STDCALL_RET(1, 0);
+    return 1;
+}
+static int bik_call_copy(void)
+{
+    if (!s_bik_va || ARG(0) != s_bik_va) return 0;
+    if (ARG(1))
+        pmw2_bik_copy((uint8_t *)G2H(ARG(1)), (int32_t)ARG(2), ARG(3), ARG(4), ARG(5), ARG(6), ARG(7), ARG(8), ARG(9), ARG(10));
+    STDCALL_RET(11, 0);
+    return 1;
 }
 
 #ifdef __vita__
@@ -536,16 +621,14 @@ void pmw2_bink_open_8(void)
 {
     const char *guest_path = ARG(0) ? (const char *)G2H(ARG(0)) : "";
     char mp4_path[512];
+    bik_close();
     if (!find_mp4_for_bink(guest_path, mp4_path, sizeof(mp4_path))) {
-        char stem[128];
-        pmw2_bink_extract_stem(guest_path, stem, sizeof(stem));
-        host_log("  BinkOpen(\"%s\") -> no mp4 (ux0:data/pmw2/bink/%s.mp4), skipping", guest_path, stem);
-        STDCALL_RET(2, 0);
+        STDCALL_RET(2, bik_open(guest_path));
         return;
     }
 
     if (!ensure_avplayer_module()) {
-        STDCALL_RET(2, 0);
+        STDCALL_RET(2, bik_open(guest_path));
         return;
     }
 
@@ -571,17 +654,17 @@ void pmw2_bink_open_8(void)
 
     SceAvPlayerHandle h = sceAvPlayerInit(&init);
     if (h < 0) {
-        host_log("  bink: sceAvPlayerInit failed (0x%08X) for %s -> skipping", (unsigned)h, mp4_path);
-        STDCALL_RET(2, 0);
+        host_log("  bink: sceAvPlayerInit failed (0x%08X) for %s -> trying the .bik", (unsigned)h, mp4_path);
+        STDCALL_RET(2, bik_open(guest_path));
         return;
     }
 
     int rc = sceAvPlayerAddSource(h, mp4_path);
     if (rc < 0) {
-        host_log("  bink: sceAvPlayerAddSource(\"%s\") failed (0x%08X) -> skipping", mp4_path, (unsigned)rc);
+        host_log("  bink: sceAvPlayerAddSource(\"%s\") failed (0x%08X) -> trying the .bik", mp4_path, (unsigned)rc);
         sceAvPlayerClose(h);
         av_free_all_leaked_tex();
-        STDCALL_RET(2, 0);
+        STDCALL_RET(2, bik_open(guest_path));
         return;
     }
 
@@ -619,11 +702,11 @@ void pmw2_bink_open_8(void)
     }
 
     if (width == 0 || height == 0) {
-        host_log("  bink: \"%s\" produced no video stream within 1.5s -> skipping", mp4_path);
+        host_log("  bink: \"%s\" produced no video stream within 1.5s -> trying the .bik", mp4_path);
         sceAvPlayerStop(h);
         sceAvPlayerClose(h);
         av_free_all_leaked_tex();
-        STDCALL_RET(2, 0);
+        STDCALL_RET(2, bik_open(guest_path));
         return;
     }
 
@@ -632,7 +715,7 @@ void pmw2_bink_open_8(void)
         sceAvPlayerStop(h);
         sceAvPlayerClose(h);
         av_free_all_leaked_tex();
-        STDCALL_RET(2, 0);
+        STDCALL_RET(2, bik_open(guest_path));
         return;
     }
 
@@ -674,6 +757,7 @@ void pmw2_bink_open_8(void)
 
 void pmw2_bink_close_4(void)
 {
+    if (bik_call_close()) return;
     uint32_t bink_va = ARG(0);
     if (s_vp.active && (bink_va == 0 || bink_va == s_vp.bink_va)) {
         host_log("  BinkClose(0x%08X)", bink_va);
@@ -684,6 +768,7 @@ void pmw2_bink_close_4(void)
 
 void pmw2_bink_set_volume_12(void)
 {
+    if (bik_call_volume()) return;
     int32_t vol = (int32_t)ARG(2);
     if (vol < 0) vol = 0;
     if (vol > SCE_AUDIO_VOLUME_0DB) vol = SCE_AUDIO_VOLUME_0DB;
@@ -693,6 +778,7 @@ void pmw2_bink_set_volume_12(void)
 
 void pmw2_bink_wait_4(void)
 {
+    if (bik_call_wait()) return;
     uint32_t bink_va = ARG(0);
     if (!s_vp.active || bink_va != s_vp.bink_va || s_vp.handle < 0) {
         STDCALL_RET(1, 0);
@@ -752,6 +838,7 @@ void pmw2_bink_do_frame_4(void)
 
 void pmw2_bink_next_frame_4(void)
 {
+    if (bik_call_next()) return;
     uint32_t bink_va = ARG(0);
     if (s_vp.active && bink_va == s_vp.bink_va && !s_vp.eof) {
         if (s_vp.frame_num + 1u < s_vp.frames) {
@@ -764,6 +851,7 @@ void pmw2_bink_next_frame_4(void)
 
 void pmw2_bink_copy_to_buffer_rect_44(void)
 {
+    if (bik_call_copy()) return;
     /* __stdcall(bink, dst, dst_pitch, dst_h, dst_x, dst_y, src_x, src_y, src_w, src_h, flags) */
     uint32_t bink_va   = ARG(0);
     uint32_t dst_va    = ARG(1);
@@ -788,18 +876,18 @@ void pmw2_bink_copy_to_buffer_rect_44(void)
     STDCALL_RET(11, 0);
 }
 
-#else /* Non-Vita (Linux test build): clean stub fallback */
+#else /* Linux test build: the .bik files only */
 
 void pmw2_bink_open_8(void)
 {
-    host_log("  BinkOpen(\"%s\") -> no video on Linux build", ARG(0) ? (const char *)G2H(ARG(0)) : "");
-    STDCALL_RET(2, 0);
+    uint32_t va = ARG(0) ? bik_open((const char *)G2H(ARG(0))) : 0;
+    STDCALL_RET(2, va);
 }
-void pmw2_bink_close_4(void)                { STDCALL_RET(1, 0); }
-void pmw2_bink_set_volume_12(void)          { STDCALL_RET(3, 0); }
-void pmw2_bink_wait_4(void)                 { STDCALL_RET(1, 0); }
+void pmw2_bink_close_4(void)                { if (!bik_call_close()) STDCALL_RET(1, 0); }
+void pmw2_bink_set_volume_12(void)          { if (!bik_call_volume()) STDCALL_RET(3, 0); }
+void pmw2_bink_wait_4(void)                 { if (!bik_call_wait()) STDCALL_RET(1, 0); }
 void pmw2_bink_do_frame_4(void)             { STDCALL_RET(1, 0); }
-void pmw2_bink_next_frame_4(void)           { STDCALL_RET(1, 0); }
-void pmw2_bink_copy_to_buffer_rect_44(void) { STDCALL_RET(11, 0); }
+void pmw2_bink_next_frame_4(void)           { if (!bik_call_next()) STDCALL_RET(1, 0); }
+void pmw2_bink_copy_to_buffer_rect_44(void) { if (!bik_call_copy()) STDCALL_RET(11, 0); }
 
 #endif /* __vita__ */

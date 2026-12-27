@@ -16,6 +16,13 @@
  *   0x00589542  CD3DXCodec_DXT::DecodeRow(ecx=this,...) [__thiscall, ret 12]
  */
 #include "host.h"
+
+/* Sampling build only: report this function by its own address, not as part of its caller. */
+#ifdef PMW2_PROFILE
+#define PROFILE_NATIVE(va) HOST_PROFILE_MARK(va)
+#else
+#define PROFILE_NATIVE(va) ((void)0)
+#endif
 extern volatile uint64_t g_host_load_activity;
 #include <math.h>
 #include <stdint.h>
@@ -501,6 +508,7 @@ static void dxt1_encode_color_native(uint8_t out_block[8], const float src[64], 
 
 /* 0x00593481: Decode565(ecx = uint16 c565, eax = float out[4]) -> cdecl/reg, ret */
 void sub_00593481(void) {
+    PROFILE_NATIVE(0x00593481u);
     float *out = (float *)G2H(g_eax);
     decode_565_native((uint16_t)(g_ecx & 0xFFFFu), out);
     g_esp += 4u;
@@ -508,6 +516,7 @@ void sub_00593481(void) {
 
 /* 0x00594805: DecodeDXT1(float out[64], const uint8_t src[8]) -> stdcall ret 8, eax=0 */
 void sub_00594805(void) {
+    PROFILE_NATIVE(0x00594805u);
     uint32_t out_va = ARG(0);
     uint32_t src_va = ARG(1);
     dxt1_decode_native((float *)G2H(out_va), (const uint8_t *)G2H(src_va));
@@ -517,6 +526,7 @@ void sub_00594805(void) {
 
 /* 0x00594945: DecodeDXT3(float out[64], const uint8_t src[16]) -> stdcall ret 8, eax=0 */
 void sub_00594945(void) {
+    PROFILE_NATIVE(0x00594945u);
     uint32_t out_va = ARG(0);
     uint32_t src_va = ARG(1);
     dxt3_decode_native((float *)G2H(out_va), (const uint8_t *)G2H(src_va));
@@ -526,6 +536,7 @@ void sub_00594945(void) {
 
 /* 0x005949C8: DecodeDXT5(float out[64], const uint8_t src[16]) -> stdcall ret 8, eax=0 */
 void sub_005949C8(void) {
+    PROFILE_NATIVE(0x005949C8u);
     uint32_t out_va = ARG(0);
     uint32_t src_va = ARG(1);
     dxt5_decode_native((float *)G2H(out_va), (const uint8_t *)G2H(src_va));
@@ -535,6 +546,7 @@ void sub_005949C8(void) {
 
 /* 0x00593A0D: OptimizeRGB(float outA[3], float outB[3], const float rgb16[64], uint32_t nsteps) -> stdcall ret 16 */
 void sub_00593A0D(void) {
+    PROFILE_NATIVE(0x00593A0Du);
     uint32_t outA_va = ARG(0);
     uint32_t outB_va = ARG(1);
     uint32_t rgb_va  = ARG(2);
@@ -546,6 +558,7 @@ void sub_00593A0D(void) {
 
 /* 0x00593F84: EncodeDXT1Color(eax = const float src[64], dst_va, allow_alpha, dither) -> stdcall ret 12, eax=0 */
 void sub_00593F84(void) {
+    PROFILE_NATIVE(0x00593F84u);
     uint32_t src_va      = g_eax;
     uint32_t dst_va      = ARG(0);
     uint32_t allow_alpha = ARG(1);
@@ -558,6 +571,7 @@ void sub_00593F84(void) {
 
 /* 0x00594B04: EncodeDXT1(dst_va, src_va, dither) -> stdcall ret 12, eax=0 */
 void sub_00594B04(void) {
+    PROFILE_NATIVE(0x00594B04u);
     uint32_t dst_va = ARG(0);
     uint32_t src_va = ARG(1);
     uint32_t dither = ARG(2);
@@ -597,6 +611,7 @@ void sub_00594B04(void) {
 void sub_00589542_guest(void);
 
 void sub_00589542(void) {
+    PROFILE_NATIVE(0x00589542u);
     uint32_t self = g_ecx;
     uint32_t cache_va = MEM32(self + 0xF0u);
     uint32_t has_colorkey = MEM32(self + 0x18u);

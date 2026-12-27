@@ -241,3 +241,11 @@ RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct
 - **Fase 2B (Accelerazione FPS globale su tutti i livelli, `host_pmw2_fastmath.c`):** 3 funzioni 3D condivise da tutto il gioco (`0x005493B0` moltiplicazione matrici 4×4 NEON, `0x005495F0` trasformazione vertici 3D NEON, `0x0055F1A0` cache/espansione vertex buffer) verificate al 100% in test differenziale (20.000 casi matrici/vettori con aliasing + 200 casi bit-exact su tutti i 4 rami di `0x0055F1A0`).
 - **Filmati Bink hardware (`SceAvPlayer`, `host_pmw2_bink.c`):** riproduce i filmati convertiti in H.264+AAC da `ux0:data/pmw2/bink/<nome>.mp4` con decoder hardware Vita (memoria PHYCONT dedicata + audio su porta separata); se gli `.mp4` mancano o il modulo fallisce, salta subito il filmato in sicurezza come nella Build 4. Incluso script Windows `convert_bink_to_vita_mp4.bat`.
 - **Artefatto Build 5:** `pmw2.vpk` (`7836827` byte, SHA-256 `9e31666261cc6ec46b811598508bf58189c512a2741e252d4cab14a99b997543`), `check_vpk.py` 0 errori, `check_vpk_contents.py` OK (6 voci). **Prestazioni reali su PS Vita ancora da misurare con `journal.txt`.**
+
+
+## Build 6 — filmati originali, LiveArea e profiler (verificato su Linux e in compilazione, da provare su Vita)
+- **Filmati `.bik` senza conversione:** letti dalla cartella `Bink` del gioco con un FFmpeg ridotto ai soli decoder Bink.
+  Su Linux, nel gioco vero, `logo`, `nvidia` e `intro` si vedono e si sentono. Fotogrammi identici a FFmpeg di sistema.
+  Il tempo di decodifica sulla Vita non è ancora misurato (il journal lo riporta alla fine di ogni filmato).
+- **LiveArea:** icona, sfondo e pulsante da SteamGridDB, scaricati in compilazione e mai inclusi nel repository.
+- **Profiler (`PROFILE=1`):** 30 funzioni per rapporto e funzioni native riconosciute.

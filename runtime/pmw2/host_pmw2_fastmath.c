@@ -10,6 +10,13 @@
  */
 
 #include "host.h"
+
+/* Sampling build only: report this function by its own address, not as part of its caller. */
+#ifdef PMW2_PROFILE
+#define PROFILE_NATIVE(va) HOST_PROFILE_MARK(va)
+#else
+#define PROFILE_NATIVE(va) ((void)0)
+#endif
 #include <stdint.h>
 #include <string.h>
 
@@ -26,6 +33,7 @@
  * ========================================================================= */
 void sub_005493B0(void)
 {
+    PROFILE_NATIVE(0x005493B0u);
     uint32_t b_va   = ARG(0);
     uint32_t a_va   = ARG(1);
     uint32_t out_va = ARG(2);
@@ -96,6 +104,7 @@ void sub_005493B0(void)
  * ========================================================================= */
 void sub_005495F0(void)
 {
+    PROFILE_NATIVE(0x005495F0u);
     uint32_t m_va   = ARG(0);
     uint32_t in_va  = ARG(1);
     uint32_t out_va = ARG(2);
@@ -140,6 +149,7 @@ void sub_005495F0(void)
  * ========================================================================= */
 void sub_0055F1A0(void)
 {
+    PROFILE_NATIVE(0x0055F1A0u);
     uint32_t edi       = ARG(0);
     uint32_t mesh_desc = ARG(1);
 
@@ -167,6 +177,7 @@ void sub_0055F1A0(void)
         vb_idx = host_call_guest_cdecl(0x0055D9E0u, 4, a4);
     }
 
+    PROFILE_NATIVE(0x0055F1A0u);   /* the calls above left their own address */
     if (ntris > 0u) {
         uint32_t tris_va = MEM32(edi + 0x10u);
         uint32_t pos_va  = MEM32(mesh_desc + 0x48u);

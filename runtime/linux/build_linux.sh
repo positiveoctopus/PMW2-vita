@@ -37,10 +37,12 @@ RT="runtime/common/host_runtime.c runtime/common/host_heap.c runtime/common/host
     runtime/port/host_port_main.c runtime/port/host_port_imports.c runtime/port/host_port_kernel32.c
     runtime/port/host_port_files.c runtime/port/host_port_user32.c runtime/port/host_port_system.c
     runtime/port/host_port_dinput8.c runtime/port/host_port_net.c
-    runtime/pmw2/host_pmw2.c runtime/pmw2/host_pmw2_input.c runtime/pmw2/host_pmw2_prompts.c runtime/pmw2/host_d3d9.c runtime/pmw2/gen_d3d9_stubs.c runtime/pmw2/host_d3d9_gl.c runtime/pmw2/host_pmw2_ogg.c runtime/pmw2/host_pmw2_fastload.c runtime/pmw2/host_pmw2_fastmath.c runtime/pmw2/host_pmw2_bink.c runtime/linux/host_gfx_linux.c
+    runtime/pmw2/host_pmw2.c runtime/pmw2/host_pmw2_input.c runtime/pmw2/host_pmw2_prompts.c runtime/pmw2/host_d3d9.c runtime/pmw2/gen_d3d9_stubs.c runtime/pmw2/host_d3d9_gl.c runtime/pmw2/host_pmw2_ogg.c runtime/pmw2/host_pmw2_fastload.c runtime/pmw2/host_pmw2_fastmath.c runtime/pmw2/host_pmw2_bink.c runtime/pmw2/host_pmw2_bik.c runtime/linux/host_gfx_linux.c
     runtime/linux/host_os_linux.c runtime/linux/host_linux_main.c runtime/linux/host_audio_linux.c work/gen/patch_imports.c"
+bash tools/pmw2/build_ffmpeg_bink.sh linux
+INC="$INC -I work/ffmpeg/linux/include"
 for f in $RT; do
   $CC -O1 -g -Wall -Wno-unused-function -Wno-format -Wno-unused-variable $INC -c $f -o $OBJ/rt_$(basename $f .c).o
 done
-$CC -o work/linux/pmw2_linux $OBJ/rt_*.o $OBJ/part_*.o $OBJ/dispatch_table.o $OBJ/missing_stubs.o -lvorbisfile -lvorbis -logg -lpthread -lm -L/usr/lib/i386-linux-gnu -l:libOSMesa.so.8
+$CC -o work/linux/pmw2_linux $OBJ/rt_*.o $OBJ/part_*.o $OBJ/dispatch_table.o $OBJ/missing_stubs.o work/ffmpeg/linux/lib/libavformat.a work/ffmpeg/linux/lib/libavcodec.a work/ffmpeg/linux/lib/libavutil.a -lvorbisfile -lvorbis -logg -lpthread -lm -L/usr/lib/i386-linux-gnu -l:libOSMesa.so.8
 echo "built work/linux/pmw2_linux"
