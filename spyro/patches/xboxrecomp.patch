@@ -924,7 +924,7 @@ index 0000000..89b50f6
 +void     xbox_MmioWrite(uint32_t va, uint32_t value, int size);
 +#endif
 diff --git a/src/usb/ohci.c b/src/usb/ohci.c
-index 54a0ffe..8a54bba 100644
+index 54a0ffe..6be6da3 100644
 --- a/src/usb/ohci.c
 +++ b/src/usb/ohci.c
 @@ -516,6 +516,9 @@ static int guest_ok(uint32_t va, uint32_t bytes)
@@ -961,7 +961,29 @@ index 54a0ffe..8a54bba 100644
  }
  
  /* Transfer counts for RECOMP_USB_STATS: input reports served, control
-@@ -1459,7 +1462,7 @@ void xbox_OhciInit(void)
+@@ -1424,7 +1427,7 @@ void xbox_OhciInit(void)
+         if ((unsigned)s_npads > s_ndp)
+             s_ndp = (unsigned)s_npads;      /* a port for every pad */
+     }
+-#if !defined(OHCI_TRAP_WIN32) && !defined(OHCI_TRAP_POSIX_A64)
++#if !defined(OHCI_TRAP_WIN32) && !defined(OHCI_TRAP_POSIX_A64) && !defined(XBOX_MMIO_CALLS)
+     /* No decoder for this host's instructions, so a trapped access could not
+      * be answered. Leave the aperture as plain memory -- the title then sees
+      * no controller, exactly as with RECOMP_USB unset -- and say so. */
+@@ -1447,7 +1450,11 @@ void xbox_OhciInit(void)
+      *
+      * A failed protect switches the model off rather than leaving it half on:
+      * a controller whose registers read as zero out of RAM is exactly the
+-     * situation this exists to end, and it would look identical. */
++     * situation this exists to end, and it would look identical.
++     *
++     * XBOX_MMIO_CALLS: the translated code calls xbox_MmioRead/Write instead,
++     * so nothing has to fault. */
++#ifndef XBOX_MMIO_CALLS
+     {
+         ptrdiff_t off = xbox_GetMemoryOffset();
+         int i;
+@@ -1459,7 +1466,7 @@ void xbox_OhciInit(void)
          }
          for (i = 0; i < 2; i++) {
              DWORD old_protect;
@@ -970,7 +992,15 @@ index 54a0ffe..8a54bba 100644
              if (!VirtualProtect(at, XBOX_OHCI_SIZE, PAGE_NOACCESS,
                                  &old_protect)) {
                  s_enabled = 0;
-@@ -1522,6 +1525,19 @@ static void ohci_write_split(void *dev, uint32_t off, uint64_t val, int size)
+@@ -1470,6 +1477,7 @@ void xbox_OhciInit(void)
+             }
+         }
+     }
++#endif
+ 
+     fprintf(stderr, "  OHCI: two controllers at 0x%08X and 0x%08X, "
+                     "%d ports each, one device on HC0 port 1\n",
+@@ -1522,6 +1530,19 @@ static void ohci_write_split(void *dev, uint32_t off, uint64_t val, int size)
  }
  #endif
  

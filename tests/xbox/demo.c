@@ -1,4 +1,4 @@
-/* A tiny Xbox program of our own, to test the Xbox chain without anyone's data (tests/xbox/run.py).
+/* A tiny Xbox program of our own, to test the Xbox chain without anyone's data (tests/xbox/run.sh).
  * Freestanding: kernel imports by ordinal, device registers by address, no XDK. Each part prints one line; the same
  * parts compiled for the PC (-DNATIVE) give the expected values, except draw and devices, which are checked here. */
 #include <stdint.h>
@@ -85,13 +85,17 @@ static volatile u32 s_done, s_value;
 static STD void worker(void *ctx) { s_value = work() + (u32)ctx; s_done = 1; for (;;) { long long d = -10000000; ((STD long (*)(int, int, void *))thunks[T_KeDelay])(0, 0, &d); } }
 static void wait_ms(int ms) { long long d = -10000LL * ms; ((STD long (*)(int, int, void *))thunks[T_KeDelay])(0, 0, &d); }
 #endif
+#ifndef NATIVE
+/* as XAPI does it: a system routine that calls the start routine with its context */
+static STD void thread_start(void (STD *start)(void *), void *context) { start(context); }
+#endif
 static NI void t_thread(void) {
 #ifdef NATIVE
     mix(work() + 9);
 #else
     void *th = 0; u32 id = 0;
     ((STD long (*)(void *, u32, u32, u32, void *, void *, void *, int, int, void *))thunks[T_PsCreate])
-        (&th, 0, 16384, 0, &id, worker, (void *)9, 0, 0, 0);
+        (&th, 0, 16384, 0, &id, worker, (void *)9, 0, 0, thread_start);
     for (int i = 0; i < 500 && !s_done; i++) wait_ms(10);
     mix(s_value);
 #endif
@@ -144,7 +148,9 @@ static NI void t_draw(void) {
     m(0x17FC, 5); m(0x1810, 5u << 24); m(0x17FC, 0);
     m(0x0100, 0);
     u32 pb = phys(s_pb);
-    REG(0xFD800044) = pb; REG(0xFD800040) = pb + s_put * 4;          /* DMA_GET, DMA_PUT */
+    REG(0xFD800044) = pb; REG(0xFD800040) = pb;                      /* DMA_GET, DMA_PUT: an empty ring first, as D3D */
+    wait_ms(100);
+    REG(0xFD800040) = pb + s_put * 4;
     for (int i = 0; i < 300 && REG(0xFD800044) != pb + s_put * 4; i++) wait_ms(10);
     for (int i = 0; i < 100 && fb[60 * W + 60] == 0xFF0000FFu; i++) wait_ms(10);
     u32 red = 0, green = 0, blue = 0, other = 0;
@@ -156,17 +162,25 @@ static NI void t_draw(void) {
 static NI void t_devices(void) {
     REG8(0xFEC0010B) = 2;                                            /* AC97: a channel reset ends at once */
     u32 ac97 = REG8(0xFEC0010B) & 2, usb = REG(0xFED00000) & 0xFF;   /* HcRevision */
-    u32 a = REG(0xFE820010); wait_ms(100); u32 b = REG(0xFE820010);  /* the APU's sample counter */
+    REG(0xFE802000) = 1 << 3;                                        /* the APU sequencer on */
+    u32 a = REG(0xFE80200C); wait_ms(100); u32 b = REG(0xFE80200C);  /* the APU's sample counter */
     volatile u8 *base = (volatile u8 *)0xFED00000;                   /* the same register through a pointer */
     __asm__("" : "+r"(base));
     Print("DEVICES ac97 %d usb %02x pointer %02x apu %d\n", ac97, usb, *(volatile u32 *)base & 0xFF, b != a);
 }
-void _start(void) {
+/* The title's first thread is its main one: XAPI's entry point creates it and returns. */
+static STD void main_thread(void *ctx) {
+    (void)ctx;
     part("int", t_int); part("sse", t_sse); part("x87", t_x87); part("thread", t_thread); part("file", t_file);
     t_draw(); t_devices();
     Print("DEMO end\n");
     ((STD void (*)(int))thunks[T_HalReturn])(5);
     for (;;) wait_ms(1000);
+}
+void _start(void) {
+    void *th = 0; u32 id = 0;
+    ((STD long (*)(void *, u32, u32, u32, void *, void *, void *, int, int, void *))thunks[T_PsCreate])
+        (&th, 0, 65536, 0, &id, main_thread, 0, 0, 0, thread_start);
 }
 #else
 int main(void) { part("int", t_int); part("sse", t_sse); part("x87", t_x87); part("thread", t_thread); part("file", t_file); return 0; }

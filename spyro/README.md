@@ -30,6 +30,8 @@ Per la traduzione basta `default.xbe`; per avviare il gioco servono tutti i file
 - `fetch.sh`: scarica i due progetti in `work/spyro/`, a commit fissati, e applica `patches/`.
 - `save_patch.sh`: riscrive `patches/` dopo una modifica in `work/spyro/`.
 - `patches/xboxrecomp.patch`: finestra di memoria compatta (`XBOX_COMPACT_WINDOW`), sotto.
+- `translate.sh`: da `default.xbe` al C, in `work/spyro/gen` (codice del gioco: mai nel repository).
+- `build_linux.sh`, `host/`: programma di prova Linux. `mmio_calls.py`: registri dei dispositivi.
 - `estrai_xbe.py`: estrazione dal disco. Prova: `python3 -I tests/spyro/test_estrai_xbe.py`.
 - `../tests/xbox/`: un piccolo programma Xbox nostro (`make_xbe.sh`), per collaudare la catena senza dati di nessuno.
 
@@ -48,20 +50,30 @@ I registri con un modello dietro (audio, USB) si raggiungono con `xbox_MmioRead`
 che intercettando errori di pagina.
 
 ## Verificato e non verificato
-- Verificato: i file del runtime (kernel, USB, audio, piattaforma) **compilano** a 32 bit su Linux con la patch.
-- Verificato prima della patch: 32 dei 43 file di kernel, audio, USB, input e piattaforma compilano per ARM/Vita. Gli
-  altri 11: `__int128` (3, corretto dalla patch), `mmap` (2), `tm_gmtoff` (1), un percorso di include (1), SDL o Windows (4).
-- **Non verificato**: la patch non è mai stata eseguita. La traduzione del programma di prova non è stata fatta.
-- Scritto da leggere come ipotesi: le prestazioni. L'Xbox ha un Pentium III a 733 MHz, la Vita un Cortex-A9 a 444 MHz.
+- Verificato (`tests/xbox/run.sh`, circa 10 secondi): il nostro programma Xbox viene tradotto e gira su Linux, a 64 bit e
+  a 32 bit con la finestra compatta. Tornano calcoli interi, SSE e x87, thread, lettura file, due triangoli disegnati
+  dai comandi GPU (rasterizzatore software), registri AC97, USB e audio.
+- L'edizione europea di `default.xbe` è riconosciuta; `translate.sh` la traduce (lento: vari minuti).
+- **Non verificato**: Spyro avviato, su qualunque macchina; il runtime sulla Vita; le prestazioni.
+  L'Xbox ha un Pentium III a 733 MHz, la Vita un Cortex-A9 a 444 MHz.
+
+## Registri dei dispositivi
+`mmio_calls.py` riscrive gli accessi ai registri audio e USB nel C tradotto. Trova da solo le funzioni che ne nominano
+l'indirizzo. Una funzione che riceve solo il puntatore va elencata in `MMIO_FUNCTIONS`: la build Linux si ferma con
+`[FAULT]` e la sua `sub_XXXXXXXX`.
+
+## Grafica sulla Vita: VitaGXM (deciso il 2026-12-27, dopo sola lettura del codice)
+[VitaGXM](https://github.com/hypnomalice/VitaGXM) 1.5.1 (commit `4ae7d6b`, MIT) invece di vitaGL, dietro `nv2a_backend.h`:
+comandi NV2A e SceGxm sono vicini, non serve emulare OpenGL, e la CPU è il collo di bottiglia atteso.
+Contro: ha pochi giorni; se delude si torna a vitaGL cambiando solo quel file. Gli shader derivano dai programmi del
+gioco: si compilano sulla console al primo uso (`libshacccg.suprx` necessario) e si salvano; non si distribuiscono.
+PMW2 resta su vitaGL.
 
 ## Prossimi passi
-1. Tradurre il programma di prova ed eseguirlo su Linux, a 64 bit e con la finestra compatta. Atteso: `work/xbox_demo/expected.txt`.
-2. Riscrivere gli accessi ai registri `0xFE8…`/`0xFEC…`/`0xFED…` nel C tradotto come chiamate `xbox_Mmio*`.
-3. Tradurre `default.xbe` e avviarlo su Linux fino al menu.
-4. **Prima di scrivere il renderer Vita**, misurare il costo CPU per fotogramma del codice tradotto. Se è troppo
-   alto per 444 MHz, fermarsi e dirlo.
-5. Renderer: riscrivere per vitaGL l'interfaccia `nv2a_backend.h` (su PC è Direct3D 11: 2.521 righe e shader generati).
-6. Piattaforma Vita: `mmap` con kubridge, thread, file, audio, pad; poi il primo VPK.
+1. Avviare Spyro su Linux: servono anche gli altri file del disco (`estrai_xbe.py --tutto`).
+2. **Prima del renderer Vita**, misurare il costo CPU per fotogramma. Se è troppo per 444 MHz, fermarsi e dirlo.
+3. Renderer VitaGXM (su PC è Direct3D 11: 2.521 righe e shader generati).
+4. Piattaforma Vita: memoria con kubridge, thread, file, audio, pad; poi il primo VPK.
 
 ## Licenze
 In questo repository non c'è codice di spyro-aht-pc: viene scaricato in `work/`. Ciò che ne deriverà (renderer, avvio)
