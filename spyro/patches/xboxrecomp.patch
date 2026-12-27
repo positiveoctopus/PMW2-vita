@@ -184,6 +184,78 @@ index 2c96333..486bc62 100644
          g_thunk_table_count * 4,
          old_protect,
          &old_protect
+diff --git a/src/kernel/kernel_path.c b/src/kernel/kernel_path.c
+index 2f1edbb..4ed4c24 100644
+--- a/src/kernel/kernel_path.c
++++ b/src/kernel/kernel_path.c
+@@ -664,6 +664,8 @@ translate:
+ #else /* !_WIN32  -- POSIX / Linux */
+ /* ======================================================================== */
+ 
++#include <dirent.h>
++#include <strings.h>
+ #include <unistd.h>
+ #include <stdlib.h>
+ #include <sys/stat.h>
+@@ -816,6 +818,49 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
+              s_game_dir, s_save_dir, s_user_dir);
+ }
+ 
++/* The title's file systems ignore case; most POSIX ones do not. Where a name
++ * is not there as asked for, take the one that differs only in case. What
++ * matches nothing keeps the title's spelling, so a file it creates does too. */
++static void match_case(char* path, size_t base)
++{
++    struct stat st;
++    char* at = path + base;
++
++    if (stat(path, &st) == 0)
++        return;
++    while (*at == '/') {
++        char* name = at + 1;
++        char* end  = strchr(name, '/');
++        char  keep;
++        int   there;
++
++        if (!end)
++            end = name + strlen(name);
++        keep = *end;
++        *end = '\0';
++        there = end == name || stat(path, &st) == 0;
++        if (!there) {
++            DIR* d;
++            struct dirent* e;
++
++            *at = '\0';
++            d = opendir(path[0] ? path : "/");
++            *at = '/';
++            while (d && !there && (e = readdir(d)) != NULL)
++                if (strcasecmp(e->d_name, name) == 0) {
++                    memcpy(name, e->d_name, (size_t)(end - name));
++                    there = 1;
++                }
++            if (d)
++                closedir(d);
++        }
++        *end = keep;
++        if (!there)
++            return;
++        at = end;
++    }
++}
++
+ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, DWORD buf_size)
+ {
+     const char* remainder = NULL;
+@@ -890,6 +935,8 @@ translate:
+             while (n > 1 && host_path_buf[n - 1] == '/')
+                 host_path_buf[--n] = '\0';
+         }
++        if (strlen(host_path_buf) >= strlen(base_dir))
++            match_case(host_path_buf, strlen(base_dir));
+ 
+         XBOX_TRACE(XBOX_LOG_PATH, "%s -> %s", xbox_path, host_path_buf);
+         /* As the Win32 backend does: the bridge reads back the host path
 diff --git a/src/kernel/kernel_rtl.c b/src/kernel/kernel_rtl.c
 index 28066a7..1ca52f1 100644
 --- a/src/kernel/kernel_rtl.c
