@@ -152,7 +152,9 @@ da compilare. Sulla console: da provare.
 
 **Aperto**: in una corsa automatica in Vita3K (6-9 fotogrammi al secondo) Spyro è uscito dalla mappa vicino a una cornice di roccia ed è caduto
 senza fine. Non mancavano file. La stessa sequenza su Linux, a velocità normale, è andata bene e il proprietario non l'ha mai visto sulla
-console. Sospetto, da confermare: passi di tempo troppo lunghi.
+console. Rallentando Linux a circa 9 fotogrammi al secondo
+la caduta si ripete: dipende quasi certamente dai passi di tempo troppo lunghi, non dalla parte Vita. Una corsa per velocità:
+non è una statistica. Una seconda corsa in Vita3K, con il VPK inviato, è rimasta nella mappa.
 
 ## Funzioni native e ottimizzazione
 Come per PMW2: si misura dove va il tempo, si riscrivono a mano in C e NEON le funzioni che pesano, si verifica che diano gli stessi bit.
