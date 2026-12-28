@@ -1,6 +1,6 @@
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/CMakeLists.txt tree/CMakeLists.txt
---- base/CMakeLists.txt	2026-12-28 05:52:08.142604554 +0000
-+++ tree/CMakeLists.txt	2026-12-28 00:29:14.132017659 +0000
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/CMakeLists.txt tree/CMakeLists.txt
+--- base/CMakeLists.txt	2026-12-28 11:52:12.111534244 +0000
++++ tree/CMakeLists.txt	2026-12-28 11:26:44.590950818 +0000
 @@ -1,4 +1,4 @@
 -# FIFA Street (Xbox) for the PS Vita. Derived from DestroyAllHumans2-Vita's build (MIT).
 +# Spyro: A Hero's Tail (Xbox) for the PS Vita. From the FIFA Street 2 port's build (GPL-3.0), derived from DestroyAllHumans2-Vita's build (MIT).
@@ -33,17 +33,23 @@ diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/CMakeLists.t
  list(FILTER LIBRARIES INCLUDE REGEX "/recomp_00(${TABLE})\\.c$")
  set_source_files_properties(${LIBRARIES} PROPERTIES COMPILE_DEFINITIONS RECOMP_BIAS_TABLE)
  # LTO=ON: the translated code is optimised as a whole, then linked like any other object.
-@@ -162,7 +162,7 @@
+@@ -162,8 +162,13 @@
  	-Wl,--end-group)
  vita_create_self(eboot.bin spyroaht UNSAFE)
  # The bubble and the LiveArea (tools/livearea.py makes them from the user's own disc)
 -set(ART ${CMAKE_CURRENT_SOURCE_DIR}/../profile/vita)
 +set(ART ${CMAKE_CURRENT_SOURCE_DIR}/art CACHE PATH "")
++# spyro: the shaders a console has already compiled (spyro/vita/shader_pack.py), when there are any
++if(SHADERS AND EXISTS ${SHADERS})
++	set(SHADERS_FILE FILE ${SHADERS} shaders.bin)
++endif()
  vita_create_vpk(spyroaht.vpk ${VITA_TITLEID} eboot.bin VERSION ${VITA_VERSION} NAME ${VITA_APP_NAME}
++	${SHADERS_FILE}
  	FILE ${ART}/icon0.png sce_sys/icon0.png
  	FILE ${ART}/bg.png sce_sys/livearea/contents/bg.png
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/kernel_bridge.c tree/ext/src/kernel/kernel_bridge.c
---- base/ext/src/kernel/kernel_bridge.c	2026-12-28 05:52:08.148663479 +0000
+ 	FILE ${ART}/startup.png sce_sys/livearea/contents/startup.png
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/ext/src/kernel/kernel_bridge.c tree/ext/src/kernel/kernel_bridge.c
+--- base/ext/src/kernel/kernel_bridge.c	2026-12-28 11:52:12.120120725 +0000
 +++ tree/ext/src/kernel/kernel_bridge.c	2026-12-28 00:51:29.472322398 +0000
 @@ -4308,6 +4308,9 @@
          size.QuadPart = 0;
@@ -55,8 +61,8 @@ diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kern
          BRIDGE_MEM32(out_va +  0) = 0;                       /* StartingOffset */
          BRIDGE_MEM32(out_va +  4) = 0;
          BRIDGE_MEM32(out_va +  8) = (uint32_t)size.LowPart;  /* PartitionLength */
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/kernel_file.c tree/ext/src/kernel/kernel_file.c
---- base/ext/src/kernel/kernel_file.c	2026-12-28 05:52:08.149190745 +0000
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/ext/src/kernel/kernel_file.c tree/ext/src/kernel/kernel_file.c
+--- base/ext/src/kernel/kernel_file.c	2026-12-28 11:52:12.120694513 +0000
 +++ tree/ext/src/kernel/kernel_file.c	2026-12-28 01:01:44.921967983 +0000
 @@ -16,6 +16,7 @@
  
@@ -114,8 +120,20 @@ diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kern
              IoStatusBlock->Status = STATUS_SUCCESS;
              IoStatusBlock->Information = sizeof(XBOX_FILE_FS_SIZE_INFORMATION);
              return STATUS_SUCCESS;
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/kernel_path.c tree/ext/src/kernel/kernel_path.c
---- base/ext/src/kernel/kernel_path.c	2026-12-28 05:52:08.149523126 +0000
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/ext/src/kernel/kernel_hal.c tree/ext/src/kernel/kernel_hal.c
+--- base/ext/src/kernel/kernel_hal.c	2026-12-28 11:52:12.120775147 +0000
++++ tree/ext/src/kernel/kernel_hal.c	2026-12-28 11:21:12.234492204 +0000
+@@ -734,6 +734,8 @@
+         *Result = AV_PACK_HDTV
+                 | (AV_STANDARD_NTSC_M << AV_STANDARD_SHIFT)
+                 | AV_REFRESH_60Hz;
++        // spyro: D3D takes a 640x480 mode with the widescreen flag only from a set that says so here too
++        { extern int xbox_widescreen(void); if (xbox_widescreen()) *Result |= 0x00010000u; }
+         /* dah2: RECOMP_AV_INFO overrides the whole word (pack | standard<<8
+          * | HDTV-mode bits 0xE0000 | refresh), e.g. 0x00400101 for the
+          * composite cable a retail console ships with. */
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/ext/src/kernel/kernel_path.c tree/ext/src/kernel/kernel_path.c
+--- base/ext/src/kernel/kernel_path.c	2026-12-28 11:52:12.120920210 +0000
 +++ tree/ext/src/kernel/kernel_path.c	2026-12-28 00:56:59.611845975 +0000
 @@ -523,6 +523,75 @@
          xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH, "mkdir %s: %s", tmp, strerror(errno));
@@ -300,24 +318,358 @@ diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kern
          /* dah2: record + print like the Win32 backend does, so the bridge's
           * [FILE] status line can be paired with what was opened. */
          {
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/kernel_xbox.c tree/ext/src/kernel/kernel_xbox.c
---- base/ext/src/kernel/kernel_xbox.c	2026-12-28 05:52:08.149765912 +0000
-+++ tree/ext/src/kernel/kernel_xbox.c	2026-12-28 00:56:35.699366156 +0000
-@@ -158,7 +158,9 @@
-             const char *ws = getenv("RECOMP_WIDESCREEN");
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/ext/src/kernel/kernel_xbox.c tree/ext/src/kernel/kernel_xbox.c
+--- base/ext/src/kernel/kernel_xbox.c	2026-12-28 11:52:12.121161818 +0000
++++ tree/ext/src/kernel/kernel_xbox.c	2026-12-28 11:21:12.233895683 +0000
+@@ -141,7 +141,7 @@
+         /* fifastreet: the console's own (system.c) */
+         if (ValueLength >= sizeof(ULONG)) {
+             extern int xbox_language(void);
+-            *(PULONG)Value = (ULONG)(xbox_language() > 9 ? 1 : xbox_language());
++            *(PULONG)Value = (ULONG)xbox_language();
+             if (Type) *Type = 4; /* REG_DWORD */
+             if (ResultLength) *ResultLength = sizeof(ULONG);
+         }
+@@ -155,10 +155,12 @@
+          * Widescreen by default (the Vita's screen is 16:9);
+          * RECOMP_WIDESCREEN=0 asks for 4:3. */
+         if (ValueLength >= sizeof(ULONG)) {
+-            const char *ws = getenv("RECOMP_WIDESCREEN");
++            extern int xbox_widescreen(void);
              const char *vf = getenv("RECOMP_VIDEO_FLAGS");   /* (139) the whole value, hex: 00010000 wide,
                                                                * 00020000 720p, 00040000 1080i, 00080000 480p */
 -            *(PULONG)Value = (ws && ws[0] == '0') ? 0u : 0x00010000u;
 +            // spyro: 60 Hz allowed, or the European game asks for a 50 Hz mode, which this NTSC set does not have, and
-+            // gets no D3D device. 4:3: with 00010000 it finds no mode either
-+            *(PULONG)Value = (ws && ws[0] == '1') ? 0x00410000u : 0x00400000u;
++            // gets no D3D device
++            *(PULONG)Value = xbox_widescreen() ? 0x00410000u : 0x00400000u;
              if (vf && vf[0]) *(PULONG)Value = (ULONG)strtoul(vf, NULL, 16);
              if (Type) *Type = 4; /* REG_DWORD */
              if (ResultLength) *ResultLength = sizeof(ULONG);
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/nv2a_pb_exec.c tree/ext/src/kernel/nv2a_pb_exec.c
---- base/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 05:52:08.150617814 +0000
-+++ tree/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 00:43:03.249871973 +0000
-@@ -619,6 +619,10 @@
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/ext/src/kernel/nv2a_gpu_gl.inc tree/ext/src/kernel/nv2a_gpu_gl.inc
+--- base/ext/src/kernel/nv2a_gpu_gl.inc	2026-12-28 11:52:12.121472982 +0000
++++ tree/ext/src/kernel/nv2a_gpu_gl.inc	2026-12-28 11:52:01.097719015 +0000
+@@ -1632,7 +1632,10 @@
+                 (double)s_rs_x, (double)s_rs_y, (int)(640 * s_rs_x + 0.5f), (int)(480 * s_rs_y + 0.5f),
+                 s_rs_dyn ? "; dynamic width on" : "");
+ }
+-static inline int rs_screen(int gw) { return gw >= 512; }
++// spyro: the other title's back buffer is 1280 wide, and what is said below of a target this wide is said of that one. Here the back buffer
++// is 640 and the 1024x1024 target is the shadow map: it was stored as 960x1161, with the picture's samples and short cuts. It stays as it is
++#define RT_WIDE 1280
++static inline int rs_screen(int gw) { return gw >= 512 && gw != 1024; }
+ /* the frame just handed over: was the GPU still busy with the one before? */
+ extern int nv2a_gpu_behind(void) __attribute__((weak));
+ /* build 105: the settings screen's switch (dah2_settings.c) */
+@@ -1973,7 +1976,7 @@
+             // screen's width, not twice it: half the pixels to fill, to store and to filter down. FIFS_SSAA=1: as the title asks
+             static int ssaa = -1;
+             if (ssaa < 0) { const char *e = getenv("FIFS_SSAA"); ssaa = e && e[0] == '1'; }
+-            if (!ssaa && rt->w >= 1024 && s_rs_x > 1.0f) rt->tw = (int)(640.0f * s_rs_x + 0.5f);
++            if (!ssaa && rt->w >= RT_WIDE && s_rs_x > 1.0f) rt->tw = (int)(640.0f * s_rs_x + 0.5f);
+         }
+ #endif
+         rt->th = rs_screen(rt->w) ? (int)((float)rt->h * s_rs_y + 0.5f) : rt->h;
+@@ -2040,7 +2043,7 @@
+ 	{ const char *e = getenv("FIFS_RT_KEEP"); if (e && e[0] == '1') return; }
+ 	for (i = 0; i < s_nrts; i++) {
+ 		GpuRT *rt = &s_rts[i];
+-		if (!rt->tex || rt->w >= 1024 || rt == s_cl_due.rt || s_gpu_frame - rt->last_frame <= 120 || s_gpu_frame - rt->last_read <= 120) continue;
++		if (!rt->tex || rt->w >= RT_WIDE || rt == s_cl_due.rt || s_gpu_frame - rt->last_frame <= 120 || s_gpu_frame - rt->last_read <= 120) continue;
+ 		glDeleteFramebuffers(1, &rt->fbo);
+ 		glDeleteTextures(1, &rt->tex);
+ 		gpu_tb_forget();
+@@ -2150,8 +2153,8 @@
+         static int half = -1;
+         const uint32_t aa = (s_gpu.format >> 12) & 0xF;
+         if (half < 0) { const char *e = getenv("FIFS_HALFW"); half = e ? atoi(e) : 2; }
+-        rt->lw = (half == 1 ? rt->w >= 1024 : half && (aa == 1 || aa == 2)) ? rt->w / 2 : rt->w;
+-        if (rt->w >= 1024) {
++        rt->lw = (half == 1 ? rt->w >= RT_WIDE : half && (aa == 1 || aa == 2)) ? rt->w / 2 : rt->w;
++        if (rt->w >= RT_WIDE) {
+             static uint32_t said;
+             if (said != (aa << 16 | (uint32_t)rt->lw)) {
+                 said = aa << 16 | (uint32_t)rt->lw;
+@@ -2728,6 +2731,18 @@
+         uint32_t block = d3d8_format_dxt_block_bytes(t->color);
+         if (dxt_ok < 0)
+             dxt_ok = !getenv("RECOMP_GPU_NO_DXT") && !getenv("RECOMP_TEX_DUMP");
++        if (t->color == 0x0E && target == GL_TEXTURE_2D && w == h && (w == 16 || w == 32)) {
++            // spyro: the messages' button pictures, the Vita's own (src/buttons.c)
++            extern const void *spyro_button(const uint8_t *data, uint32_t w, uint32_t h);
++            const void *px = spyro_button((const uint8_t *)XBOX_HOSTPTR(t->offset) + face_off, w, h);
++            if (px) {
++                glTexImage2D(target, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
++#if !defined(__vita__)
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
++#endif
++                return;
++            }
++        }
+         if (block && dxt_ok && !s_dxt_broken) {
+             GLenum ifmt = t->color == 0x0C ? GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
+                         : t->color == 0x0E ? GL_COMPRESSED_RGBA_S3TC_DXT3_EXT
+@@ -4085,7 +4100,7 @@
+     "void main() {\n"
+     "  float w = a_pos.w;\n"
+     "  gl_Position = vec4((a_pos.x * u_vp.x - 1.0) * w, (a_pos.y * u_vp.y - 1.0) * w,\n"
+-    "                     (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
++    "                     u_vp.w > 0.0 ? max(w - u_vp.w, -w) : (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
+     "  v_d0 = a_d0; v_d1 = a_d1; v_fog = a_fog;\n"
+     "  v_t0 = vec4(a_t0.xy*u_tsv[0].xy, a_t0.zw); v_t1 = vec4(a_t1.xy*u_tsv[1].xy, a_t1.zw);\n"
+     "  v_t2 = vec4(a_t2.xy*u_tsv[2].xy, a_t2.zw); v_t3 = vec4(a_t3.xy*u_tsv[3].xy, a_t3.zw);\n"
+@@ -4870,7 +4885,7 @@
+     if (keep < 0) { const char *e = getenv("FIFS_RESOLVE"); keep = e && e[0] == '1'; }
+     if (keep || !s_gpu.color_offset || s_gpu.zeta_offset) return NULL;
+     rt = gpu_rt_find(dma_resolve(s_gpu.color_offset));
+-    if (!rt || !rs_screen(rt->w) || rt->w >= 1024 || !rt->alias_va || s_gpu_frame - rt->alias_frame > 1u || rt->n_draws || rt->n_draws_before)
++    if (!rt || !rs_screen(rt->w) || rt->w >= RT_WIDE || !rt->alias_va || s_gpu_frame - rt->alias_frame > 1u || rt->n_draws || rt->n_draws_before)
+         return NULL;
+     return rt;
+ }
+@@ -4878,6 +4893,26 @@
+ 
+ // fifastreet: the reference of the alpha test. The title's cut-outs (fences, nets) blend with what is behind and drop
+ // what is under half opaque: FIFS_AREF=<n> (a test) drops only what is under n, for a softer edge
++// spyro: the depth offset of what is blended over a surface (RECOMP_GPU_DECAL_BIAS=factor,units; 1,8 on the Vita as for the shadow volumes
++// above, 0,0: none; the desktop's programs agree). Whether there is one
++static float s_dc_f = -1.0f, s_dc_u, s_dc_sg = -1.0f;
++static int gpu_decal_bias(void)
++{
++    if (s_dc_f < 0.0f) {
++        const char *e = getenv("RECOMP_GPU_DECAL_BIAS");
++#if defined(__vita__)
++        if (!e) e = "1,8";
++#endif
++        s_dc_f = 0.0f; s_dc_u = 0.0f;
++        if (e) { s_dc_f = (float)atof(e); s_dc_u = strchr(e, ',') ? (float)atof(strchr(e, ',') + 1) : 0.0f; }
++        if (s_dc_f < 0.0f || s_dc_u < 0.0f) s_dc_sg = 1.0f;
++        if (s_dc_f < 0.0f) s_dc_f = -s_dc_f;
++        if (s_dc_u < 0.0f) s_dc_u = -s_dc_u;
++        if (e) fprintf(stderr, "[GPU] blended overlays: depth offset %.1f, %.1f units%s\n", s_dc_f, s_dc_u, s_dc_sg > 0.0f ? " (pushed away: diagnostic)" : "");
++    }
++    return s_dc_f > 0.0f || s_dc_u > 0.0f;
++}
++
+ static inline uint32_t gpu_alpha_ref(void)
+ {
+     static int cap = -1;
+@@ -4898,7 +4933,7 @@
+ {
+     static int on = -1;
+     const uint32_t df = s_gpu.blend_dfactor;
+-    if (rt->w < 1024 || !s_gpu.blend_enable || (df != 0x8001 && df != GL_ONE) || !s_gpu.zeta_offset || s_sv_alias
++    if (rt->w < RT_WIDE || !s_gpu.blend_enable || (df != 0x8001 && df != GL_ONE) || !s_gpu.zeta_offset || s_sv_alias
+         || (s_gpu.depth_test && s_gpu.depth_func != 0x207) || s_gpu.depth_mask || s_gpu.alpha_test || !s_gpu.texs[0].valid)
+         return;
+     if (s_gpu.stencil_enable && (s_st_bits & s_gpu.stencil_fmask)) return;
+@@ -5054,7 +5089,7 @@
+ #if defined(__vita__)
+     if (s_gpu.texs[0].valid && (rt = front_idle()) != NULL) {
+         GpuRT *from = gpu_rt_find(s_gpu.texs[0].offset);
+-        if (from && from != rt && from->tex && from->w >= 1024 && from->tw == rt->tw && from->th == rt->th) {
++        if (from && from != rt && from->tex && from->w >= RT_WIDE && from->tw == rt->tw && from->th == rt->th) {
+             rt->alias_va = from->va;
+             rt->alias_frame = rt->last_frame = s_gpu_frame;
+             rt->clear_due = 0;
+@@ -5137,9 +5172,9 @@
+         // for the front one, at the flip and wherever it is sampled: one scene less a frame. FIFS_RESOLVE=1: copy
+         static int keep = -1;
+         if (keep < 0) { const char *e = getenv("FIFS_RESOLVE"); keep = e && e[0] == '1'; }
+-        if (!keep && rs_screen(rt->w) && rt->w < 1024) {
++        if (!keep && rs_screen(rt->w) && rt->w < RT_WIDE) {
+             GpuRT *from = s_gpu.texs[0].valid ? gpu_rt_find(s_gpu.texs[0].offset) : NULL;
+-            if (from && from != rt && from->tex && from->w >= 1024 && from->tw == rt->tw && from->th == rt->th) {
++            if (from && from != rt && from->tex && from->w >= RT_WIDE && from->tw == rt->tw && from->th == rt->th) {
+                 if (!rt->n_draws_before) {      // (nothing but such copies went into it the last time)
+                     rt->alias_va = from->va;
+                     rt->alias_frame = s_gpu_frame;
+@@ -5376,6 +5411,13 @@
+         }
+         if (dt && s_gls.df != df) { glDepthFunc((GLenum)df); s_gls.df = df; }
+         dm = (!s_gv_screen && s_gpu.depth_mask) ? 1 : 0;
++        // spyro: the lights are added over the surfaces they fall on: the same triangles again, with another vertex program, a depth test
++        // LESS OR EQUAL and depth writes on. The Vita's compiler gives no guarantee that two programs place a vertex alike, and where they
++        // did not, the light comes and goes in moving patches (what the owner reports of the console; not proven to be this). Drawn a hair nearer (po = 3 below), and since the
++        // surface's own depth is there already, not written again
++        const int lights = !s_gv_screen && !s_sv_alias && s_gpu.blend_enable && s_gpu.blend_dfactor == GL_ONE
++                             && s_gpu.depth_test && s_gpu.depth_func == GL_LEQUAL && gpu_decal_bias();
++        if (lights) dm = 0;
+         if (s_gls.dm != dm) { glDepthMask(dm ? GL_TRUE : GL_FALSE); s_gls.dm = dm; }
+         cm = ((s_gpu.color_mask >> 16) & 0xFF ? 1 : 0) | ((s_gpu.color_mask >> 8) & 0xFF ? 2 : 0)
+            | (s_gpu.color_mask & 0xFF ? 4 : 0) | ((s_gpu.color_mask >> 24) & 0xFF ? 8 : 0);
+@@ -5471,17 +5513,8 @@
+                      * vertex program). Tried for the player's dark collar, which turned out to be the glow
+                      * pass's alpha test (gpu_glow_pass_dead), not depth. RECOMP_GPU_DECAL_BIAS=factor,units
+                      * turns it on (negative = pushed away instead). */
+-                    static float dc_f = -1.0f, dc_u, dc_sg = -1.0f;
+-                    if (dc_f < 0.0f) {
+-                        const char *e = getenv("RECOMP_GPU_DECAL_BIAS");
+-                        dc_f = 0.0f; dc_u = 0.0f;
+-                        if (e) { dc_f = (float)atof(e); dc_u = strchr(e, ',') ? (float)atof(strchr(e, ',') + 1) : 0.0f; }
+-                        if (dc_f < 0.0f || dc_u < 0.0f) dc_sg = 1.0f;
+-                        if (dc_f < 0.0f) dc_f = -dc_f;
+-                        if (dc_u < 0.0f) dc_u = -dc_u;
+-                        if (e) fprintf(stderr, "[GPU] blended overlays: depth offset %.1f, %.1f units%s\n", dc_f, dc_u,
+-                                       dc_sg > 0.0f ? " (pushed away: diagnostic)" : "");
+-                    }
++                    gpu_decal_bias();
++                    const float dc_f = s_dc_f, dc_u = s_dc_u, dc_sg = s_dc_sg;
+                     if (!po && !s_sv_alias && dt && df == GL_LEQUAL && !dm && s_gpu.blend_enable && !s_gv_screen
+                         && (dc_f > 0.0f || dc_u > 0.0f))
+                         po = 3;
+@@ -5521,6 +5554,19 @@
+     return rt;
+ }
+ 
++// spyro: the title asks for a W buffer (CONTROL0 bit 16): the depth kept is w itself, a straight line from 1 mm to 1000 m. As z / w that
++// range leaves everything past some metres in the last ten-thousandth of the depth: 50 m away two surfaces less than 15 cm apart could
++// not be told from each other, and the grass over the cliffs, the edges and the lights flickered through them. A true w would have to be
++// written by every fragment shader (slow on the Vita); 1 - n / w sorts the same way, and with n at 10 cm rather than the title's 1 mm it
++// is a hundred times finer. What is nearer than n is kept, all at depth 0. RECOMP_GPU_WBUF=<times the title's nearest w> (100); 0: z as before
++// Twice n, for depths from -1 to 1; 0: not a W buffer
++static float gpu_wnear(void)
++{
++    static float k = -1.0f;
++    if (k < 0.0f) { const char *e = getenv("RECOMP_GPU_WBUF"); k = e ? (float)atof(e) : 100.0f; if (!(k >= 0.0f)) k = 0.0f; }
++    return (s_gpu.zcontrol & 0x10000u) && s_gpu.zclip_min > 0.0f ? 2.0f * k * s_gpu.zclip_min : 0.0f;
++}
++
+ static void gpu_set_uniforms(GpuLocs *l, const GpuRT *rt, float ts[4][4])
+ {
+     float u[30][4];
+@@ -5550,7 +5596,7 @@
+         raw[16] = s_gpu.rc.final_c0; raw[17] = s_gpu.rc.final_c1;
+         raw[18] = s_kblend == 2 ? s_kb_c : s_gpu.fog_color;
+         raw[19] = (s_kblend == 1 ? s_kb_c | 0x80000000u : s_kblend == 2 ? 0x40000000u : gpu_alpha_ref()) | zf << 8;
+-        raw[20] = s_gpu.fog_enable;
++        raw[20] = s_gpu.fog_enable; { const float zn = gpu_wnear(); uint32_t zb; memcpy(&zb, &zn, 4); raw[20] ^= zb << 1; }
+         memcpy(raw + 21, s_gpu.fog_param, 8);
+         raw[23] = (uint32_t)rt->lw | (uint32_t)rt->h << 16;
+         memcpy(raw + 24, ts, 64);
+@@ -5559,7 +5605,7 @@
+         memcpy(l->raw, raw, sizeof raw);
+     }
+     u[0][0] = 2.0f / (float)rt->lw; u[0][1] = 2.0f / (float)rt->h;
+-    u[0][2] = 1.0f / (zf == 1 ? 65535.0f : 16777215.0f); u[0][3] = 0.0f;
++    u[0][2] = 1.0f / (zf == 1 ? 65535.0f : 16777215.0f); u[0][3] = gpu_wnear();
+     for (st = 0; st < 8; st++) {
+         nv2a_rc_unpack(s_gpu.rc.factor0[st], u[1 + st]);
+         nv2a_rc_unpack(s_gpu.rc.factor1[st], u[9 + st]);
+@@ -5791,7 +5837,7 @@
+ #if defined(__vita__)
+     if ((param & 0xF0) == 0xF0 && (rt = front_idle()) != NULL) {
+         rt->clear_due = 1;
+-        rt->clear_color = s_gpu.clear_color;
++        rt->clear_color = clear_argb();
+         s_gpu.clears++;
+         return;
+     }
+@@ -5806,11 +5852,11 @@
+         if (lazy && (param & 0xF0) == 0xF0 && s_gpu.color_offset && s_gpu.zeta_offset && !s_gpu.clip_x && !s_gpu.clip_y) {
+             const uint32_t va = dma_resolve(s_gpu.color_offset);
+             GpuRT *t = gpu_rt_find(va);
+-            if (t && t->tex && t->fbo && t->w >= 1024 && rs_screen(t->w) && (int)s_gpu.clip_w >= t->lw && (int)s_gpu.clip_h >= t->h
++            if (t && t->tex && t->fbo && t->w >= RT_WIDE && rs_screen(t->w) && (int)s_gpu.clip_w >= t->lw && (int)s_gpu.clip_h >= t->h
+                 && t->zva == dma_resolve(s_gpu.zeta_offset) && t->zva != va) {
+                 if ((param & 3) == 3) gpu_glow_unswap(t);
+                 s_cl_due.rt = t; s_cl_due.va = va; s_cl_due.param = param;
+-                s_cl_due.color = s_gpu.clear_color; s_cl_due.zs = s_gpu.zstencil_clear; s_cl_due.zf = zf;
++                s_cl_due.color = clear_argb(); s_cl_due.zs = s_gpu.zstencil_clear; s_cl_due.zf = zf;
+                 if (s_plog) fprintf(stderr, "[PASS] f%u clear %02X rt %08X waits\n", s_gpu_frame, param, va);
+                 s_gpu.clears++;
+                 note_drawn();
+@@ -5831,7 +5877,7 @@
+     }
+     if (param & 0xF0) {
+         float c[4];
+-        nv2a_rc_unpack(s_gpu.clear_color, c);
++        nv2a_rc_unpack(clear_argb(), c);
+         glColorMask((param & 0x20) != 0, (param & 0x40) != 0, (param & 0x80) != 0, (param & 0x10) != 0);
+         glClearColor(c[0], c[1], c[2], c[3]);
+         bits |= GL_COLOR_BUFFER_BIT;
+@@ -6813,7 +6859,7 @@
+     sb_add(&b, "  v_fog = u_fogp.x > 0.5 ? clamp(f, 0.0, 1.0) : 1.0;\n"); if (vend) vsh_end_text(&b); else sb_add(&b,
+                "  float w = oPos.w;\n"
+                "  gl_Position = vec4((oPos.x * u_vp.x - 1.0) * w, (oPos.y * u_vp.y - 1.0) * w,\n"
+-               "                     (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"); sb_add(&b,
++               "                     u_vp.w > 0.0 ? max(w - u_vp.w, -w) : (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"); sb_add(&b,
+                "%s"
+                "  v_d0 = oD0; v_d1 = oD1;\n"
+                "  v_t0 = vec4(oT0.xy*u_tsv[0].xy, oT0.zw); v_t1 = vec4(oT1.xy*u_tsv[1].xy, oT1.zw);\n"
+@@ -9427,7 +9473,7 @@
+     int i;
+     s_lc.due = s_gpu_frame - 1000u;
+     for (i = 0; i < s_nrts; i++)
+-        if (s_rts[i].tex && s_rts[i].w >= 1024 && s_rts[i].last_frame == s_gpu_frame) scene = &s_rts[i];
++        if (s_rts[i].tex && s_rts[i].w >= RT_WIDE && s_rts[i].last_frame == s_gpu_frame) scene = &s_rts[i];
+     if (!to || !to->tex || !scene) return;
+     gpu_blur_quad(to->fbo, scene->tex, -1.0f, to->tw, to->th);
+     to->last_frame = s_gpu_frame;
+@@ -9441,7 +9487,7 @@
+     if (s_lc.on < 0) { const char *e = getenv("FIFS_LATECOPY"); s_lc.on = !(e && e[0] == '0'); }
+     if (!s_lc.on || s_gpu.blend_enable || s_gpu.idx_count != 4 || !s_gpu.pitch || s_gpu.pitch / surface_bpp() > 320) return 0;
+     from = gpu_rt_find(s_gpu.texs[0].offset);
+-    if (!from || from->w < 1024) return 0;
++    if (!from || from->w < RT_WIDE) return 0;
+     if (s_lc.due == s_gpu_frame) { gpu_late_now(); return 0; }          // (the glow's copy: now)
+     to = gpu_rt_find(dma_resolve(s_gpu.color_offset));
+     if (!to || !to->tex || to->w != 256 || s_gpu.clip_w != 256 || s_gpu.clip_h != 256) return 0;
+@@ -9463,7 +9509,7 @@
+             if (s_gpu_frame - s_bl.seen != 1u || s_bl.ready == s_gpu_frame || s_gpu.idx_count != 4) return 0;
+             from = gpu_rt_find(s_gpu.texs[0].offset);
+             scene = gpu_rt_find(dma_resolve(s_gpu.color_offset));
+-            if (!from || from->w > 320 || from->last_frame != s_gpu_frame || !scene || scene->w < 1024 || !scene->tex || s_cur_fbo == scene->fbo) return 0;
++            if (!from || from->w > 320 || from->last_frame != s_gpu_frame || !scene || scene->w < RT_WIDE || !scene->tex || s_cur_fbo == scene->fbo) return 0;
+             if (!s_bl.pre.fbo) { gpu_blur_target(&s_bl.pre); if (s_bl.on == 2) gpu_blur_target(&s_bl.test); }
+             if (!gpu_blur_quad(s_bl.pre.fbo, scene->tex, -1.0f, 320, 240)) { s_bl.on = 0; return 0; }
+             {   // (no depth nor stencil there, and what the title tests them for always passes: gpu_glow_ds)
+@@ -9486,7 +9532,7 @@
+     } else if (s_bl.seen == s_gpu_frame && s_bl.ready == s_gpu_frame && s_bl.due != s_gpu_frame && dma_resolve(s_gpu.color_offset) == s_bl.va) {     // its copy
+         const GpuRT *from = gpu_rt_find(s_gpu.texs[0].offset);
+         GpuRT *to = gpu_rt_find(s_bl.va);
+-        if (!from || from->w < 1024 || !to || !to->tex || s_gpu.idx_count != 4) return 0;
++        if (!from || from->w < RT_WIDE || !to || !to->tex || s_gpu.idx_count != 4) return 0;
+         s_bl.due = s_gpu_frame;
+         if (s_bl.on == 2) return 0;
+         to->last_frame = s_gpu_frame;
+@@ -10803,7 +10849,8 @@
+ static void vsh_end_text(Sb *b)
+ {
+     sb_add(b, "  vec3 vps = vec3(u_vp.xy, u_vp.z*2.0); vec3 vpm = c[%d].xyz*vps; vec3 vpa = c[%d].xyz*vps - vec3(1.0);\n"
+-              "  gl_Position = vec4(oPos.xyz*vpm + vpa*oPos.w, oPos.w);\n",
++              "  gl_Position = vec4(oPos.xyz*vpm + vpa*oPos.w, oPos.w);\n"
++              "  if (u_vp.w > 0.0) gl_Position.z = max(oPos.w - u_vp.w, -oPos.w);\n",
+            s_vsh_cfull ? 58 : s_vsh_cmap[58], s_vsh_cfull ? 59 : s_vsh_cmap[59]);
+ }
+ 
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/ext/src/kernel/nv2a_pb_exec.c tree/ext/src/kernel/nv2a_pb_exec.c
+--- base/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 11:52:12.122039268 +0000
++++ tree/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 11:52:01.094191304 +0000
+@@ -328,6 +328,7 @@
+     uint32_t two_side_light;            /* SET_TWO_SIDE_LIGHT_EN: back faces take oB0/oB1 */
+     uint32_t fog_enable, fog_mode, fog_color;
+     float    fog_param[2];
++    uint32_t zcontrol; float zclip_min;  /* spyro: SET_CONTROL0 (bit 16: the depth is w itself) and SET_CLIP_MIN (the nearest w) */
+     /* Vertex programs (nv2a_vsh_interp.c) and the depth buffer, which
+      * together are what a 3D scene needs and a 2D one never used. */
+     uint32_t xf_mode;                   /* TRANSFORM_EXECUTION_MODE: 2 = program */
+@@ -615,10 +616,26 @@
+     }
+ }
+ 
++/* spyro: the clear value is in the surface's own format. This title fills its shadow map (R5G6B5) with 0000FFFF, white: read as ARGB it was
++ * cyan, and everything the map is drawn over -- the whole world -- lost its red */
++static uint32_t clear_argb(void)
++{
++    const uint32_t v = s_gpu.clear_color, cf = s_gpu.format & 0xF;
++    uint32_t r, g, b;
++    if (cf == 3) { r = v >> 11 & 31; g = v >> 5 & 63; b = v & 31; g = g << 2 | g >> 4; }              /* R5G6B5 */
++    else if (cf == 1 || cf == 2) { r = v >> 10 & 31; g = v >> 5 & 31; b = v & 31; g = g << 3 | g >> 2; }  /* X1R5G5B5 */
++    else return v;
++    return 0xFF000000u | (r << 3 | r >> 2) << 16 | g << 8 | (b << 3 | b >> 2);
++}
++
+ static uint32_t surface_bpp(void);
  
  static void note_drawn(void)
  {
@@ -328,8 +680,89 @@ diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kern
      if (!s_gpu.drawn_stale && s_gpu.drawn_offset
          && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)
          return;
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/src/checks.c tree/src/checks.c
---- base/src/checks.c	2026-12-28 05:52:08.155219080 +0000
+@@ -777,9 +794,9 @@
+         } else if (bpp == 2) {
+             /* The clear value is always given as A8R8G8B8; a 16-bit surface
+              * takes the same colour reduced to 5:6:5. */
+-            uint16_t v = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
+-                                  | ((s_gpu.clear_color >> 5) & 0x07E0)
+-                                  | ((s_gpu.clear_color >> 3) & 0x001F));
++            uint16_t v = (uint16_t)(((clear_argb() >> 8) & 0xF800)
++                                  | ((clear_argb() >> 5) & 0x07E0)
++                                  | ((clear_argb() >> 3) & 0x001F));
+             uint16_t *p = (uint16_t *)row + s_gpu.clip_x;
+             for (x = 0; x < s_gpu.clip_w; x++)
+                 p[x] = v;
+@@ -3502,6 +3519,7 @@
+     fast_store(0x033C, &s_gpu.alpha_func);
+     fast_store(0x0340, &s_gpu.alpha_ref);
+     fast_store(0x02A4, &s_gpu.fog_enable);
++    fast_store(0x0290, &s_gpu.zcontrol); fast_store(0x0394, &s_gpu.zclip_min);
+     fast_store(0x02A8, &s_gpu.fog_color);
+     fast_store(0x029C, &s_gpu.fog_mode);
+     fast_store(0x09C0, &s_gpu.fog_param[0]);
+@@ -3542,7 +3560,6 @@
+     /* build 97: the ten most frequent methods still counted as unhandled on the desktop (rvB.log,
+      * the full path and a table search each, hundreds a frame): nothing here reads them */
+     s_fast[0x0110 >> 2] = FAST_IGNORE;        /* WAIT_FOR_IDLE */
+-    s_fast[0x0394 >> 2] = FAST_IGNORE;        /* SET_CLIP_MIN */
+     s_fast[0x0398 >> 2] = FAST_IGNORE;        /* SET_CLIP_MAX */
+     for (i = 0x0A30; i < 0x0A40; i += 4)
+         s_fast[i >> 2] = FAST_IGNORE;         /* (0x0A30..0x0A3C, four floats a draw) */
+@@ -4002,6 +4019,8 @@
+     case 0x043C: s_gpu.point_size = param; break;   /* SET_POINT_SIZE (build 126: visibility tests) */
+     case 0x0340: s_gpu.alpha_ref = param; break;
+     case 0x02A4: s_gpu.fog_enable = param; break;
++    case 0x0290: s_gpu.zcontrol = param; break;
++    case 0x0394: memcpy(&s_gpu.zclip_min, &param, 4); break;
+     case 0x02A8: s_gpu.fog_color = param; break;  /* R in bits 0-7 */
+     case 0x029C: s_gpu.fog_mode = param; break;
+     case 0x09C0: memcpy(&s_gpu.fog_param[0], &param, 4); break;
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/ext/src/kernel/nv2a_shc.inc tree/ext/src/kernel/nv2a_shc.inc
+--- base/ext/src/kernel/nv2a_shc.inc	2026-12-28 11:52:12.122302601 +0000
++++ tree/ext/src/kernel/nv2a_shc.inc	2026-12-28 11:26:44.544043828 +0000
+@@ -50,7 +50,7 @@
+ static volatile uint32_t s_shc_head, s_shc_tail;  /* FIFO: pushed (GPU thread) / popped (compiler thread) */
+ static volatile int s_shc_npend;                  /* jobs queued or being compiled */
+ static volatile int s_shc_up;                     /* 1: the compiler thread runs */
+-static int s_shc_burst = 3;
++static int s_shc_burst = 8;   /* spyro: 3 */
+ static uint32_t s_shc_n_async, s_shc_n_took, s_shc_n_cached, s_shc_n_skip, s_shc_n_wait, s_shc_n_failed, s_shc_n_self;
+ static uint64_t s_shc_wait_us, s_shc_cpu_us, s_shc_lat_us;
+ 
+@@ -60,7 +60,7 @@
+ static uint32_t shc_pending(void) { return (uint32_t)__atomic_load_n(&s_shc_npend, __ATOMIC_ACQUIRE); }
+ /* build 131: a draw is not left out for longer than this (RECOMP_SHC_MAXSKIP ms, default 1000): then it
+  * waits -- what is missing comes in late, not seconds late */
+-static uint64_t s_shc_maxskip_us = 1000000u;
++static uint64_t s_shc_maxskip_us = 8000000u;    /* spyro: 1000000: at 0.3-1.6 s a shader the wait came nearly every time */
+ static int shc_overdue(int job) { return gpu_now_us() - s_shc[job - 1].t_asked > s_shc_maxskip_us; }
+ static int shc_claim(ShcJob *j)    /* queued -> being compiled, by whichever thread gets there first */
+ {
+@@ -270,9 +270,10 @@
+     if (e && e[0] == '0') { fprintf(stderr, "[SHC] shaders compiled on the GPU thread (RECOMP_SHC=0)\n"); return; }
+     s_shc_sem = sceKernelCreateSema("shc", 0, 0, 0x7FFFFFFF, NULL);
+     s_shc_lock = sceKernelCreateSema("shc_lock", 0, 1, 1, NULL);
+-    /* cores 0 and 3 (the wrapper falls back to core 0 alone without CapUnlocker) */
++    /* spyro: any core, the fourth too with CapUnlocker (the wrapper leaves it out without): at the lowest priority it takes only what
++     * the game, GPU and GL threads leave, and that is a good part of the two cores in the middle. Before: cores 0 and 3 */
+     th = sceKernelCreateThread("shc", shc_main, SHC_PRIO, 1024 * 1024, 0,
+-                               SCE_KERNEL_CPU_MASK_USER_0 | SCE_KERNEL_CPU_MASK_SYSTEM, NULL);
++                               SCE_KERNEL_CPU_MASK_USER_ALL | SCE_KERNEL_CPU_MASK_SYSTEM, NULL);
+     if (th < 0 || s_shc_sem < 0 || s_shc_lock < 0) {
+         fprintf(stderr, "[SHC] no compiler thread (0x%08X): shaders compiled on the GPU thread\n", (unsigned)th);
+         return;
+@@ -286,7 +287,7 @@
+     s_shc_up = 1;
+     __sync_synchronize();
+     sceKernelStartThread(th, 0, NULL);
+-    fprintf(stderr, "[SHC] shaders the cache does not have are compiled on a thread of their own (cores 0+3, "
++    fprintf(stderr, "[SHC] shaders the cache does not have are compiled on a thread of their own ("
+                     "affinity 0x%X); draws waiting for one are left out until %d are waiting\n",
+             (unsigned)sceKernelGetThreadCpuAffinityMask(th), s_shc_burst);
+ }
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/src/checks.c tree/src/checks.c
+--- base/src/checks.c	2026-12-28 11:52:12.128054569 +0000
 +++ tree/src/checks.c	2026-12-28 00:48:37.932778640 +0000
 @@ -53,14 +53,14 @@
  	char path[128];
@@ -351,8 +784,8 @@ diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/src/checks.c
  	if (!is_there("ur0:data/libshacccg.suprx") && !is_there("ur0:data/external/libshacccg.suprx"))
  		fatal_error("libshacccg.suprx is not installed.\n\nInstall it with ShaRKBR33D and open the game again.");
  }
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/src/main.c tree/src/main.c
---- base/src/main.c	2026-12-28 05:52:08.155357758 +0000
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/src/main.c tree/src/main.c
+--- base/src/main.c	2026-12-28 11:52:12.128267890 +0000
 +++ tree/src/main.c	2026-12-28 00:29:36.099763510 +0000
 @@ -1,5 +1,6 @@
 -/* main.c -- FIFA Street 2 (Xbox) recompilation, PS Vita entry point
@@ -379,8 +812,20 @@ diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/src/main.c t
  	xbox_kernel_bridge_init();
  	recomp_dispatch_init();
  	fprintf(stderr, "Entering the game\n");
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/src/without_native.c tree/src/without_native.c
---- base/src/without_native.c	2026-12-28 05:52:08.155856751 +0000
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/src/vita_gpu.c tree/src/vita_gpu.c
+--- base/src/vita_gpu.c	2026-12-28 11:52:12.128724900 +0000
++++ tree/src/vita_gpu.c	2026-12-28 11:26:33.234964839 +0000
+@@ -244,6 +244,8 @@
+         vglDisplayMultisample(present && present[0] == '0' ? SCE_GXM_MULTISAMPLE_NONE : -1);
+         vglInitWithCustomThreshold(0, 960, 544, 24 * 1024 * 1024, 0, 16 * 1024 * 1024,
+                                    0x8C6000 /* no common-dialog pool */, m);
++        extern void spyro_shader_pack(void);	// spyro: src/shaders.c
++        spyro_shader_pack();
+     }
+     {   /* build 136: RECOMP_SHC_FAST=<fastmath><fastint> (default 11) -- the same options for vitaGL's own
+          * compiles as for the compiler thread's (nv2a_gpu_gl.inc gpu_cg_opts) */
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/src/without_native.c tree/src/without_native.c
+--- base/src/without_native.c	2026-12-28 11:52:12.128978204 +0000
 +++ tree/src/without_native.c	2026-12-28 00:36:32.887753351 +0000
 @@ -4,3 +4,6 @@
  __attribute__((weak)) void fifs_box_draw(uint32_t indices, uint32_t count) { (void)indices; (void)count; }
@@ -393,8 +838,8 @@ Binary files base/tools/__pycache__/calls.cpython-313.pyc and tree/tools/__pycac
 Binary files base/tools/__pycache__/live.cpython-313.pyc and tree/tools/__pycache__/live.cpython-313.pyc differ
 Binary files base/tools/__pycache__/postgen.cpython-313.pyc and tree/tools/__pycache__/postgen.cpython-313.pyc differ
 Binary files base/tools/__pycache__/x87.cpython-313.pyc and tree/tools/__pycache__/x87.cpython-313.pyc differ
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/tools/clang-gen-cc.sh tree/tools/clang-gen-cc.sh
---- base/tools/clang-gen-cc.sh	2026-12-28 05:52:08.155901399 +0000
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/tools/clang-gen-cc.sh tree/tools/clang-gen-cc.sh
+--- base/tools/clang-gen-cc.sh	2026-12-28 11:52:12.129039870 +0000
 +++ tree/tools/clang-gen-cc.sh	2026-12-28 00:32:54.401546573 +0000
 @@ -38,7 +38,9 @@
  flags=(--target=armv7a-none-eabihf "--sysroot=$SDK/arm-vita-eabi" -isystem "$SDK/arm-vita-eabi/include"
@@ -407,8 +852,8 @@ diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/tools/clang-
  [[ "${DAH2_CLANG_LTO:-1}" == 1 ]] && flags+=(-flto=thin)
  if [[ "${DAH2_CLANG_PGO_GEN:-0}" == 1 ]]; then
    # the training build (DAH2_PGO=gen): counters for every region; LLVM's profile runtime for the Vita
-diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/tools/x87.py tree/tools/x87.py
---- base/tools/x87.py	2026-12-28 05:52:08.156024548 +0000
+diff -ruN -x vgl -x pgo -x buttons.c -x input.c -x native.c -x shaders.c -x sound.c -x system.c base/tools/x87.py tree/tools/x87.py
+--- base/tools/x87.py	2026-12-28 11:52:12.129173088 +0000
 +++ tree/tools/x87.py	2026-12-28 01:44:22.883809155 +0000
 @@ -5,8 +5,11 @@
  # every line, and what every callee leaves on the stack, is worked out first. The top

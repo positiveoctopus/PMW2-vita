@@ -1,6 +1,116 @@
+--- a/gpu/nv2a_gpu_gl.inc
++++ b/gpu/nv2a_gpu_gl.inc
+@@ -2314,6 +2314,18 @@
+         uint32_t block = d3d8_format_dxt_block_bytes(t->color);
+         if (dxt_ok < 0)
+             dxt_ok = !getenv("RECOMP_GPU_NO_DXT") && !getenv("RECOMP_TEX_DUMP");
++        if (t->color == 0x0E && target == GL_TEXTURE_2D && w == h && (w == 16 || w == 32)) {
++            // spyro: the messages' button pictures, the Vita's own (src/buttons.c)
++            extern const void *spyro_button(const uint8_t *data, uint32_t w, uint32_t h);
++            const void *px = spyro_button((const uint8_t *)XBOX_HOSTPTR(t->offset) + face_off, w, h);
++            if (px) {
++                glTexImage2D(target, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
++#if !defined(__vita__)
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
++#endif
++                return;
++            }
++        }
+         if (block && dxt_ok && !s_dxt_broken) {
+             GLenum ifmt = t->color == 0x0C ? GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
+                         : t->color == 0x0E ? GL_COMPRESSED_RGBA_S3TC_DXT3_EXT
+@@ -3229,7 +3241,7 @@
+     "void main() {\n"
+     "  float w = a_pos.w;\n"
+     "  gl_Position = vec4((a_pos.x * u_vp.x - 1.0) * w, (a_pos.y * u_vp.y - 1.0) * w,\n"
+-    "                     (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
++    "                     u_vp.w > 0.0 ? max(w - u_vp.w, -w) : (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
+     "  v_d0 = a_d0; v_d1 = a_d1; v_fog = a_fog;\n"
+     "  v_t0 = vec4(a_t0.xy*u_tsv[0].xy, a_t0.zw); v_t1 = vec4(a_t1.xy*u_tsv[1].xy, a_t1.zw);\n"
+     "  v_t2 = vec4(a_t2.xy*u_tsv[2].xy, a_t2.zw); v_t3 = vec4(a_t3.xy*u_tsv[3].xy, a_t3.zw);\n"
+@@ -4030,6 +4042,19 @@
+     return rt;
+ }
+ 
++// spyro: the title asks for a W buffer (CONTROL0 bit 16): the depth kept is w itself, a straight line from 1 mm to 1000 m. As z / w that
++// range leaves everything past some metres in the last ten-thousandth of the depth: 50 m away two surfaces less than 15 cm apart could
++// not be told from each other, and the grass over the cliffs, the edges and the lights flickered through them. A true w would have to be
++// written by every fragment shader (slow on the Vita); 1 - n / w sorts the same way, and with n at 10 cm rather than the title's 1 mm it
++// is a hundred times finer. What is nearer than n is kept, all at depth 0. RECOMP_GPU_WBUF=<times the title's nearest w> (100); 0: z as before
++// Twice n, for depths from -1 to 1; 0: not a W buffer
++static float gpu_wnear(void)
++{
++    static float k = -1.0f;
++    if (k < 0.0f) { const char *e = getenv("RECOMP_GPU_WBUF"); k = e ? (float)atof(e) : 100.0f; if (!(k >= 0.0f)) k = 0.0f; }
++    return (s_gpu.zcontrol & 0x10000u) && s_gpu.zclip_min > 0.0f ? 2.0f * k * s_gpu.zclip_min : 0.0f;
++}
++
+ static void gpu_set_uniforms(GpuLocs *l, const GpuRT *rt, float ts[4][4])
+ {
+     float u[30][4];
+@@ -4067,7 +4092,7 @@
+         memcpy(raw + 8, s_gpu.rc.factor1, 32);
+         raw[16] = s_gpu.rc.final_c0; raw[17] = s_gpu.rc.final_c1;
+         raw[18] = s_gpu.fog_color; raw[19] = (s_gpu.alpha_ref & 0xFF) | zf << 8;
+-        raw[20] = s_gpu.fog_enable;
++        raw[20] = s_gpu.fog_enable; { const float zn = gpu_wnear(); uint32_t zb; memcpy(&zb, &zn, 4); raw[20] ^= zb << 1; }
+         memcpy(raw + 21, s_gpu.fog_param, 8);
+         raw[23] = (uint32_t)rt->lw | (uint32_t)rt->h << 16;
+         memcpy(raw + 24, ts, 64);
+@@ -4076,7 +4101,7 @@
+         memcpy(l->raw, raw, sizeof raw);
+     }
+     u[0][0] = 2.0f / (float)rt->lw; u[0][1] = 2.0f / (float)rt->h;
+-    u[0][2] = 1.0f / (zf == 1 ? 65535.0f : 16777215.0f); u[0][3] = 0.0f;
++    u[0][2] = 1.0f / (zf == 1 ? 65535.0f : 16777215.0f); u[0][3] = gpu_wnear();
+     for (st = 0; st < 8; st++) {
+         nv2a_rc_unpack(s_gpu.rc.factor0[st], u[1 + st]);
+         nv2a_rc_unpack(s_gpu.rc.factor1[st], u[9 + st]);
+@@ -4285,7 +4310,7 @@
+     }
+     if (param & 0xF0) {
+         float c[4];
+-        nv2a_rc_unpack(s_gpu.clear_color, c);
++        nv2a_rc_unpack(clear_argb(), c);
+         glColorMask((param & 0x20) != 0, (param & 0x40) != 0, (param & 0x80) != 0, (param & 0x10) != 0);
+         glClearColor(c[0], c[1], c[2], c[3]);
+         bits |= GL_COLOR_BUFFER_BIT;
+@@ -5197,7 +5222,7 @@
+     sb_add(&b, "  v_fog = u_fogp.x > 0.5 ? clamp(f, 0.0, 1.0) : 1.0;\n"
+                "  float w = oPos.w;\n"
+                "  gl_Position = vec4((oPos.x * u_vp.x - 1.0) * w, (oPos.y * u_vp.y - 1.0) * w,\n"
+-               "                     (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
++               "                     u_vp.w > 0.0 ? max(w - u_vp.w, -w) : (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
+                "%s"
+                "  v_d0 = oD0; v_d1 = oD1;\n"
+                "  v_t0 = vec4(oT0.xy*u_tsv[0].xy, oT0.zw); v_t1 = vec4(oT1.xy*u_tsv[1].xy, oT1.zw);\n"
 --- a/gpu/nv2a_pb_exec.c
 +++ b/gpu/nv2a_pb_exec.c
-@@ -610,6 +610,10 @@
+@@ -329,6 +329,7 @@
+     uint32_t two_side_light;            /* SET_TWO_SIDE_LIGHT_EN: back faces take oB0/oB1 */
+     uint32_t fog_enable, fog_mode, fog_color;
+     float    fog_param[2];
++    uint32_t zcontrol; float zclip_min;  /* spyro: SET_CONTROL0 (bit 16: the depth is w itself) and SET_CLIP_MIN (the nearest w) */
+     /* Vertex programs (nv2a_vsh_interp.c) and the depth buffer, which
+      * together are what a 3D scene needs and a 2D one never used. */
+     uint32_t xf_mode;                   /* TRANSFORM_EXECUTION_MODE: 2 = program */
+@@ -606,10 +607,26 @@
+     }
+ }
+ 
++/* spyro: the clear value is in the surface's own format. This title fills its shadow map (R5G6B5) with 0000FFFF, white: read as ARGB it was
++ * cyan, and everything the map is drawn over -- the whole world -- lost its red */
++static uint32_t clear_argb(void)
++{
++    const uint32_t v = s_gpu.clear_color, cf = s_gpu.format & 0xF;
++    uint32_t r, g, b;
++    if (cf == 3) { r = v >> 11 & 31; g = v >> 5 & 63; b = v & 31; g = g << 2 | g >> 4; }              /* R5G6B5 */
++    else if (cf == 1 || cf == 2) { r = v >> 10 & 31; g = v >> 5 & 31; b = v & 31; g = g << 3 | g >> 2; }  /* X1R5G5B5 */
++    else return v;
++    return 0xFF000000u | (r << 3 | r >> 2) << 16 | g << 8 | (b << 3 | b >> 2);
++}
++
+ static uint32_t surface_bpp(void);
  
  static void note_drawn(void)
  {
@@ -11,3 +121,41 @@
      if (!s_gpu.drawn_stale && s_gpu.drawn_offset
          && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)
          return;
+@@ -768,9 +785,9 @@
+         } else if (bpp == 2) {
+             /* The clear value is always given as A8R8G8B8; a 16-bit surface
+              * takes the same colour reduced to 5:6:5. */
+-            uint16_t v = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
+-                                  | ((s_gpu.clear_color >> 5) & 0x07E0)
+-                                  | ((s_gpu.clear_color >> 3) & 0x001F));
++            uint16_t v = (uint16_t)(((clear_argb() >> 8) & 0xF800)
++                                  | ((clear_argb() >> 5) & 0x07E0)
++                                  | ((clear_argb() >> 3) & 0x001F));
+             uint16_t *p = (uint16_t *)row + s_gpu.clip_x;
+             for (x = 0; x < s_gpu.clip_w; x++)
+                 p[x] = v;
+@@ -3377,6 +3394,7 @@
+     fast_store(0x033C, &s_gpu.alpha_func);
+     fast_store(0x0340, &s_gpu.alpha_ref);
+     fast_store(0x02A4, &s_gpu.fog_enable);
++    fast_store(0x0290, &s_gpu.zcontrol); fast_store(0x0394, &s_gpu.zclip_min);
+     fast_store(0x02A8, &s_gpu.fog_color);
+     fast_store(0x029C, &s_gpu.fog_mode);
+     fast_store(0x09C0, &s_gpu.fog_param[0]);
+@@ -3416,7 +3434,6 @@
+     /* build 97: the ten most frequent methods still counted as unhandled on the desktop (rvB.log,
+      * the full path and a table search each, hundreds a frame): nothing here reads them */
+     s_fast[0x0110 >> 2] = FAST_IGNORE;        /* WAIT_FOR_IDLE */
+-    s_fast[0x0394 >> 2] = FAST_IGNORE;        /* SET_CLIP_MIN */
+     s_fast[0x0398 >> 2] = FAST_IGNORE;        /* SET_CLIP_MAX */
+     for (i = 0x0A30; i < 0x0A40; i += 4)
+         s_fast[i >> 2] = FAST_IGNORE;         /* (0x0A30..0x0A3C, four floats a draw) */
+@@ -3892,6 +3909,8 @@
+     case 0x043C: s_gpu.point_size = param; break;   /* SET_POINT_SIZE (build 126: visibility tests) */
+     case 0x0340: s_gpu.alpha_ref = param; break;
+     case 0x02A4: s_gpu.fog_enable = param; break;
++    case 0x0290: s_gpu.zcontrol = param; break;
++    case 0x0394: memcpy(&s_gpu.zclip_min, &param, 4); break;
+     case 0x02A8: s_gpu.fog_color = param; break;  /* R in bits 0-7 */
+     case 0x029C: s_gpu.fog_mode = param; break;
+     case 0x09C0: memcpy(&s_gpu.fog_param[0], &param, 4); break;

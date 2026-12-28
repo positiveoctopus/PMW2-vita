@@ -1,7 +1,8 @@
 # Spyro: A Hero's Tail (Xbox) su PS Vita: port in corso
 
-Stato: **il primo VPK funziona in Vita3K** (titolo, menu, salvataggio, caricamento, filmato di Realm 1A). Su una **Vita vera non è
-ancora stato provato**: compatibilità, velocità e stabilità sulla console sono sconosciute.
+Stato: **il gioco parte e si gioca su una Vita vera** (prova del proprietario, 2026-12-28, primo VPK): fotogrammi "abbastanza buoni", con
+due difetti: fermi di oltre 5 secondi a ogni effetto nuovo, colori sbagliati e ombre che vibrano. Le correzioni qui sotto sono provate su
+Linux e in Vita3K, **non ancora sulla console**.
 
 ## Perché questo gioco
 - Esiste già un port PC per ricompilazione statica della versione Xbox:
@@ -69,7 +70,6 @@ che intercettando errori di pagina.
 - Il disegnatore software fa ~1,5 fotogrammi al secondo: `RECOMP_DRAW_EVERY=30` ne disegna uno ogni 30 (`RECOMP_DRAW_RUN=3`: tre di fila) e fa correre il resto
   (senza disegno il titolo va a ~29 e il ciclo principale aspetta il tempo). `RECOMP_FB_DUMP=<prefisso>` scrive le immagini.
 - `tests/xbox/run.sh` (circa 10 secondi): il nostro programma Xbox gira a 64 e 32 bit con i risultati attesi.
-- **Non verificato**: qualunque cosa su una Vita vera, prestazioni comprese.
 
 Comandi: `spyro/fetch.sh`, `spyro/translate.sh`, `spyro/build_spyro_linux.sh`, `spyro/run_linux.sh 30`;
 `spyro/where_linux.sh` dice dove è fermo il gioco.
@@ -120,8 +120,30 @@ zero a 32 bit (niente salvataggi); percorso di `Filelist.bin` nel controllo iniz
 convertitore x87 non conosceva. In `mmio_undo.py`: i commenti dentro le condizioni nascondevano il salto all'ottimizzatore, e
 **Spyro attraversava il terreno**. Dopo la correzione cammina nel villaggio di Realm 1A senza segnalazioni della build di controllo.
 
-Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. Il 16:9 del gioco (`RECOMP_WIDESCREEN=1`) non trova una modalità
-video e si ferma all'avvio: per ora 4:3 al centro. In Vita3K la schermata dei diritti iniziale resta nera, su Linux si vede.
+Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. In Vita3K la schermata dei diritti iniziale resta nera, su Linux si vede.
+
+## Dopo la prima prova sulla console
+- **Profondità.** Il gioco chiede alla Xbox un *W buffer* (`SET_CONTROL0`, bit 16): profondità uguale alla distanza, da 1 mm a 1000 m. Il
+  runtime scriveva z/w: a 50 metri due superfici a meno di circa 15 cm non si distinguevano. Erba, bordi e luci (disegnate una seconda volta
+  sopra le superfici) comparivano e sparivano a pezzi, e il cielo copriva parti del fondo. Lo stesso difetto si vedeva su Linux. Ora la
+  profondità è 1 − n/w con n = 10 cm: stesso ordine, cento volte più fine. Quello che è più vicino di 10 cm finisce tutto a profondità 0.
+  `RECOMP_GPU_WBUF=0` torna a prima. Inoltre le luci sommate hanno un piccolo scostamento verso chi guarda (`RECOMP_GPU_DECAL_BIAS=0,0` lo toglie).
+- **Colori.** Il gioco riempie la mappa delle ombre (R5G6B5) con `0000FFFF`, bianco nel formato della superficie. Letto come ARGB era azzurro,
+  e tutto il mondo, che viene moltiplicato per la mappa, perdeva il rosso: rocce verdi, un albero blu, ombre arancioni. Ora il valore si legge nel
+  formato della superficie (`clear_argb`).
+- **Mappa delle ombre**: resta 1024x1024. Le scorciatoie di FIFA la prendevano per lo schermo e la portavano a 960x1161.
+- **Compilazione degli shader**: ogni programma costa 0,3-1,6 secondi sulla console. `src/shaders.c` porta nella memoria di vitaGL quelli
+  già compilati, contenuti nel VPK (`shader_pack.py`, da copie di `ux0:data/shader_cache/SPYA00001` in `work/spyro/vita/shaders`). Gli
+  altri si compilano su qualunque core libero mentre si gioca e l'oggetto compare quando sono pronti; il gioco aspetta solo se ne mancano
+  almeno 8 insieme o se uno tarda più di 8 secondi. Dopo una modifica al testo
+  degli shader la raccolta va rifatta. `SPYRO_SHADERS=0` non la usa. Gli shader derivano dal gioco: mai nel repository.
+- **Quattro core**: con CapUnlocker i thread di aiuto usano il quarto (`[CPU]` in `boot.log`). Nelle scene a circa 30 fotogrammi il limite
+  era la grafica (il thread del gioco lavorava per il 30-59%): spostare altro lavoro tra i core non le avrebbe rese più veloci.
+- **16:9** del gioco (più campo ai lati, non immagine allargata). `RECOMP_WIDESCREEN=0`: 4:3 al centro. Il costo sulla console non è misurato.
+- **Lingua** della console: italiano, inglese, francese, tedesco, spagnolo, olandese; inglese per le altre. `SPYRO_LANG=6` la impone. Provata solo in italiano: nei
+  dati ridotti di prova mancano i testi delle altre lingue, che si fermano dopo i titoli. Sul disco completo ci sono tutte.
+- **Tasti** della Vita nei messaggi (`src/buttons.c`, disegni nostri): ✕ ○ □ △ e SELECT. `SPYRO_BUTTONS=xbox`: quelli del gioco.
+- **LiveArea** da SteamGridDB, scaricata durante la build e mai nel repository; autori in `livearea.py`.
 
 ## Funzioni native e ottimizzazione
 Come per PMW2: si misura dove va il tempo, si riscrivono a mano in C e NEON le funzioni che pesano, si verifica che diano gli stessi bit.
@@ -163,9 +185,9 @@ esclusa: chiama l'originale. Il profilo si rifà con `cmake -DTRAIN=ON` (`vita/p
 `vita/pc/floats.py` sceglie, dal registro di una build `-DCENSUS=ON`, le funzioni pesanti con i decimali sempre allineati a 4 byte.
 
 ## Prossimi passi
-1. Prova sulla console: avvio, `boot.log`, fotogrammi al secondo.
-2. Con quei numeri: altre funzioni da riscrivere, eventuale taglio di ombre e bagliore.
-3. 16:9 e suono dei filmati.
+1. Seconda prova sulla console: colori, vibrazioni, fermi, costo del 16:9.
+2. Raccogliere gli shader degli altri livelli dalla console. Il limite è la grafica: meno scene per fotogramma, antialiasing (`FIFS_MSAA=0`).
+3. Filmati.
 
 ## Licenze
 In questo repository non c'è codice di spyro-aht-pc: viene scaricato in `work/`. Ciò che ne deriverà (renderer, avvio)

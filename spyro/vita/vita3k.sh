@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the VPK in Vita3K on Linux without a window and takes a picture of the screen every few seconds.
 #   spyro/vita/vita3k.sh <seconds> [SPYRO_PAD script]        EV=<seconds between pictures, 5>  LIBSHACCCG=<your libshacccg.suprx, first time>
+#   SPYRO_LANG= : the console's language
 # Everything is in work/spyro/v3k: boot.log, vita3k.log, foto.png. What it tells is whether the program works, never how fast it
 # is on a console: Vita3K does not keep the Vita's times. Needs xvfb, x11-apps, imagemagick, mesa-vulkan-drivers (amd64).
 set -uo pipefail
@@ -17,7 +18,7 @@ mkdir -p "$G" "$F/ur0/data" "$F/ux0/app/SPYA00001"
 (cd "$F/ux0/app/SPYA00001" && unzip -qo "$OLDPWD/work/spyro/vita/build/spyroaht.vpk")
 cp -rs "$PWD/game/spyro/." "$G/" 2>/dev/null
 # Linux folders mind the case of the names, the Vita's do not
-{ echo RECOMP_FIX_CASE=1; echo SPYRO_LANG=6; echo "SPYRO_PAD=${2:-}"; [ -z "${ENV:-}" ] || printf '%b\n' "$ENV"; } > "$G/env.txt"
+{ echo RECOMP_FIX_CASE=1; [ -z "${SPYRO_LANG-6}" ] || echo "SPYRO_LANG=${SPYRO_LANG-6}"; echo "SPYRO_PAD=${2:-}"; [ -z "${ENV:-}" ] || printf '%b\n' "$ENV"; } > "$G/env.txt"
 sed 's|"libvulkan_lvp|"/usr/lib/x86_64-linux-gnu/libvulkan_lvp|' /usr/share/vulkan/icd.d/lvp_icd.json > "$D/lvp.json"
 S=$(mktemp -d "$D/foto.XXXX"); rm -f "$G/boot.log"
 export HOME=$H XDG_DATA_HOME=$H/share XDG_CONFIG_HOME=$H/cfg XDG_CACHE_HOME=$H/cache XDG_RUNTIME_DIR=$H SDL_AUDIODRIVER=dummy
