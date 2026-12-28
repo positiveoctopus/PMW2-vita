@@ -19,16 +19,18 @@
          if (block && dxt_ok && !s_dxt_broken) {
              GLenum ifmt = t->color == 0x0C ? GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
                          : t->color == 0x0E ? GL_COMPRESSED_RGBA_S3TC_DXT3_EXT
-@@ -3229,7 +3241,7 @@
+@@ -3228,8 +3240,8 @@
+     "varying vec4 v_t0; varying vec4 v_t1; varying vec4 v_t2; varying vec4 v_t3;\n"
      "void main() {\n"
      "  float w = a_pos.w;\n"
-     "  gl_Position = vec4((a_pos.x * u_vp.x - 1.0) * w, (a_pos.y * u_vp.y - 1.0) * w,\n"
+-    "  gl_Position = vec4((a_pos.x * u_vp.x - 1.0) * w, (a_pos.y * u_vp.y - 1.0) * w,\n"
 -    "                     (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
++    "  gl_Position = vec4((a_pos.x * u_vp.x - (1.0 + u_vp.x*0.03125)) * w, (a_pos.y * u_vp.y - (1.0 + u_vp.y*0.03125)) * w,\n"
 +    "                     u_vp.w > 0.0 ? max(w - u_vp.w, -w) : (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
      "  v_d0 = a_d0; v_d1 = a_d1; v_fog = a_fog;\n"
      "  v_t0 = vec4(a_t0.xy*u_tsv[0].xy, a_t0.zw); v_t1 = vec4(a_t1.xy*u_tsv[1].xy, a_t1.zw);\n"
      "  v_t2 = vec4(a_t2.xy*u_tsv[2].xy, a_t2.zw); v_t3 = vec4(a_t3.xy*u_tsv[3].xy, a_t3.zw);\n"
-@@ -4030,6 +4042,19 @@
+@@ -4030,6 +4042,21 @@
      return rt;
  }
  
@@ -38,6 +40,8 @@
 +// written by every fragment shader (slow on the Vita); 1 - n / w sorts the same way, and with n at 10 cm rather than the title's 1 mm it
 +// is a hundred times finer. What is nearer than n is kept, all at depth 0. RECOMP_GPU_WBUF=<times the title's nearest w> (100); 0: z as before
 +// Twice n, for depths from -1 to 1; 0: not a W buffer
++// (The 0.03125 in the vertex shaders: the title's viewports begin at 0.53125, which the NV2A, whose positions stop at sixteenths of a pixel,
++// takes as 0.5. Without it a picture as large as the screen left the first row and column as they were: a thin coloured line)
 +static float gpu_wnear(void)
 +{
 +    static float k = -1.0f;
@@ -48,7 +52,7 @@
  static void gpu_set_uniforms(GpuLocs *l, const GpuRT *rt, float ts[4][4])
  {
      float u[30][4];
-@@ -4067,7 +4092,7 @@
+@@ -4067,7 +4094,7 @@
          memcpy(raw + 8, s_gpu.rc.factor1, 32);
          raw[16] = s_gpu.rc.final_c0; raw[17] = s_gpu.rc.final_c1;
          raw[18] = s_gpu.fog_color; raw[19] = (s_gpu.alpha_ref & 0xFF) | zf << 8;
@@ -57,7 +61,7 @@
          memcpy(raw + 21, s_gpu.fog_param, 8);
          raw[23] = (uint32_t)rt->lw | (uint32_t)rt->h << 16;
          memcpy(raw + 24, ts, 64);
-@@ -4076,7 +4101,7 @@
+@@ -4076,7 +4103,7 @@
          memcpy(l->raw, raw, sizeof raw);
      }
      u[0][0] = 2.0f / (float)rt->lw; u[0][1] = 2.0f / (float)rt->h;
@@ -66,7 +70,7 @@
      for (st = 0; st < 8; st++) {
          nv2a_rc_unpack(s_gpu.rc.factor0[st], u[1 + st]);
          nv2a_rc_unpack(s_gpu.rc.factor1[st], u[9 + st]);
-@@ -4285,7 +4310,7 @@
+@@ -4285,7 +4312,7 @@
      }
      if (param & 0xF0) {
          float c[4];
@@ -75,11 +79,13 @@
          glColorMask((param & 0x20) != 0, (param & 0x40) != 0, (param & 0x80) != 0, (param & 0x10) != 0);
          glClearColor(c[0], c[1], c[2], c[3]);
          bits |= GL_COLOR_BUFFER_BIT;
-@@ -5197,7 +5222,7 @@
+@@ -5196,8 +5223,8 @@
+                  (used_in & 2u) ? "V1" : "vec4(0.0)");
      sb_add(&b, "  v_fog = u_fogp.x > 0.5 ? clamp(f, 0.0, 1.0) : 1.0;\n"
                 "  float w = oPos.w;\n"
-                "  gl_Position = vec4((oPos.x * u_vp.x - 1.0) * w, (oPos.y * u_vp.y - 1.0) * w,\n"
+-               "  gl_Position = vec4((oPos.x * u_vp.x - 1.0) * w, (oPos.y * u_vp.y - 1.0) * w,\n"
 -               "                     (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
++               "  gl_Position = vec4((oPos.x * u_vp.x - (1.0 + u_vp.x*0.03125)) * w, (oPos.y * u_vp.y - (1.0 + u_vp.y*0.03125)) * w,\n"
 +               "                     u_vp.w > 0.0 ? max(w - u_vp.w, -w) : (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
                 "%s"
                 "  v_d0 = oD0; v_d1 = oD1;\n"

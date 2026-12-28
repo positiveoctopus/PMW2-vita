@@ -131,6 +131,8 @@ Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. In Vita3K 
 - **Colori.** Il gioco riempie la mappa delle ombre (R5G6B5) con `0000FFFF`, bianco nel formato della superficie. Letto come ARGB era azzurro,
   e tutto il mondo, che viene moltiplicato per la mappa, perdeva il rosso: rocce verdi, un albero blu, ombre arancioni. Ora il valore si legge nel
   formato della superficie (`clear_argb`).
+- **Bordo**: le viewport del gioco cominciano a 0,53125 pixel, che l'NV2A tratta come 0,5 (sedicesimi di pixel). Senza lo stesso
+  arrotondamento restavano una riga e una colonna colorate ai bordi (0.03125 nei vertex shader).
 - **Mappa delle ombre**: resta 1024x1024. Le scorciatoie di FIFA la prendevano per lo schermo e la portavano a 960x1161.
 - **Compilazione degli shader**: ogni programma costa 0,3-1,6 secondi sulla console. `src/shaders.c` porta nella memoria di vitaGL quelli
   già compilati, contenuti nel VPK (`shader_pack.py`, da copie di `ux0:data/shader_cache/SPYA00001` in `work/spyro/vita/shaders`). Gli
