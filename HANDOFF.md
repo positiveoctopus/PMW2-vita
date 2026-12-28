@@ -8,6 +8,7 @@ in the cloud, when it has a specific change or measurement to validate on hardwa
 
 ## Second game (started 2026-12-27)
 Owner's candidates: Spyro: A Hero's Tail (chosen, Xbox) and Stuart Little 3: Big Photo Adventure (PS2 only, not started).
+The Spyro port has its own public repository, https://github.com/positiveoctopus/Spyro-A-Hero-s-Tail---Vita (branch `main`): the owner wants it updated after each VPK sent.
 Read `spyro/README.md` first: state, what is unverified, next steps. The owner has a `.xiso` of their own copy.
 This repository is public: never put the image, `default.xbe` or translated code in it or in a release.
 The runtime can now also host other Windows games: `runtime/common/game.h` holds what was PMW2-specific, and

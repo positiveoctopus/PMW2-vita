@@ -147,6 +147,13 @@ Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. In Vita3K 
 - **Tasti** della Vita nei messaggi (`src/buttons.c`, disegni nostri): ✕ ○ □ △ e SELECT. `SPYRO_BUTTONS=xbox`: quelli del gioco.
 - **LiveArea** da SteamGridDB, scaricata durante la build e mai nel repository; autori in `livearea.py`.
 
+**VPK del 2026-12-28 (secondo, 6.443.088 byte, SHA-256 `123c3852...`)**: 66 shader pronti. In Vita3K, da memoria vuota e fino alla partita, nessuno
+da compilare. Sulla console: da provare.
+
+**Aperto**: in una corsa automatica in Vita3K (6-9 fotogrammi al secondo) Spyro è uscito dalla mappa vicino a una cornice di roccia ed è caduto
+senza fine. Non mancavano file. La stessa sequenza su Linux, a velocità normale, è andata bene e il proprietario non l'ha mai visto sulla
+console. Sospetto, da confermare: passi di tempo troppo lunghi.
+
 ## Funzioni native e ottimizzazione
 Come per PMW2: si misura dove va il tempo, si riscrivono a mano in C e NEON le funzioni che pesano, si verifica che diano gli stessi bit.
 Sono 19, in `vita/src/native.c`: matrici, animazioni, collisioni, visibilità, ordinamento, invio dei disegni. `sub_001B92A0`, il ciclo che
