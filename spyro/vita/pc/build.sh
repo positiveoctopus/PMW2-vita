@@ -18,11 +18,12 @@ python3 -I - "$W/xr/src/kernel" <<'E'
 import sys
 def put(name, old, new):
     p = f'{sys.argv[1]}/{name}'; t = open(p).read()
-    if 'xbox_widescreen' in t: return
+    if new in t: return
     assert t.count(old) == 1, name
     open(p, 'w').write(t.replace(old, new))
 put('kernel_xbox.c', '    if (widescreen && strcmp(widescreen, "1") == 0)', '    extern int xbox_widescreen(void);\n    (void)widescreen;\n    if (xbox_widescreen())')
 put('kernel_hal.c', '                | AV_REFRESH_60Hz;\n        break;', '                | AV_REFRESH_60Hz;\n        { extern int xbox_widescreen(void); if (xbox_widescreen()) *Result |= 0x00010000u; }\n        break;')
+put('kernel_bridge.c', '        uint32_t got = (uint32_t)ios.Information;\n', '        uint32_t got = (uint32_t)ios.Information;\n        { extern void spyro_file_read(uint8_t *data, uint32_t n); if (got) spyro_file_read((uint8_t *)XBOX_TO_NATIVE(buffer_va), got); }\n')
 E
 [ "$W/genp" -nt spyro/mmio_undo.py ] || { python3 -I spyro/mmio_undo.py work/spyro/gen "$W/genp"; rm -f "$W/genp/recomp_types.h"; touch "$W/genp"; }
 # Again when the functions the host replaces change

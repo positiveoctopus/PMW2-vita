@@ -84,3 +84,19 @@ const void *spyro_button(const uint8_t *data, uint32_t w, uint32_t h) {
 		}
 	return NULL;
 }
+
+// Called with what each file read has brought. The button turning over a character one can talk to is a model of its own: panel.edb has
+// the Y of the Xbox and the triangle of the PlayStation next to each other (models 13h and 12h of its list), and the script that shows
+// one of them says which by number
+void spyro_file_read(uint8_t *data, uint32_t n) {
+	const char *e = getenv("SPYRO_BUTTONS");
+	static const uint8_t panel[8] = { 'M', 'O', 'E', 'G', 0x28, 0, 0, 1 };
+	static const uint32_t was[3] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0x82000013u };
+	if (n < 0x8200 || memcmp(data, panel, sizeof panel) || (e && !strcmp(e, "xbox"))) return;
+	for (uint32_t i = 0x8000; i + 12 <= 0x8200; i += 4)
+		if (!memcmp(data + i, was, sizeof was)) {
+			data[i + 8] = 0x12;
+			fprintf(stderr, "[BUTTONS] the triangle over the characters\n");
+			return;
+		}
+}

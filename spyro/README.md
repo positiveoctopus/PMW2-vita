@@ -1,8 +1,8 @@
 # Spyro: A Hero's Tail (Xbox) su PS Vita: port in corso
 
-Stato: **il gioco parte e si gioca su una Vita vera** (prova del proprietario, 2026-12-28, primo VPK): fotogrammi "abbastanza buoni", con
-due difetti: fermi di oltre 5 secondi a ogni effetto nuovo, colori sbagliati e ombre che vibrano. Le correzioni qui sotto sono provate su
-Linux e in Vita3K, **non ancora sulla console**.
+Stato: **il gioco parte e si gioca su una Vita vera** (due prove del proprietario, 2026-12-28). Nella seconda: zone lente con due core quasi
+al 100% e, in 16:9, pezzi dietro Spyro corrotti per un attimo. Le correzioni qui sotto ("Dopo la seconda prova") sono provate su Linux e in
+Vita3K, **non ancora sulla console**.
 
 ## Perché questo gioco
 - Esiste già un port PC per ricompilazione statica della versione Xbox:
@@ -139,8 +139,7 @@ Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. In Vita3K 
   altri si compilano su qualunque core libero mentre si gioca e l'oggetto compare quando sono pronti; il gioco aspetta solo se ne mancano
   almeno 8 insieme o se uno tarda più di 8 secondi. Dopo una modifica al testo
   degli shader la raccolta va rifatta. `SPYRO_SHADERS=0` non la usa. Gli shader derivano dal gioco: mai nel repository.
-- **Quattro core**: con CapUnlocker i thread di aiuto usano il quarto (`[CPU]` in `boot.log`). Nelle scene a circa 30 fotogrammi il limite
-  era la grafica (il thread del gioco lavorava per il 30-59%): spostare altro lavoro tra i core non le avrebbe rese più veloci.
+- **Quattro core**: con CapUnlocker i thread di aiuto usano il quarto (`[CPU]` in `boot.log`).
 - **16:9** del gioco (più campo ai lati, non immagine allargata). `RECOMP_WIDESCREEN=0`: 4:3 al centro. Il costo sulla console non è misurato.
 - **Lingua** della console: italiano, inglese, francese, tedesco, spagnolo, olandese; inglese per le altre. `SPYRO_LANG=6` la impone. Provata solo in italiano: nei
   dati ridotti di prova mancano i testi delle altre lingue, che si fermano dopo i titoli. Sul disco completo ci sono tutte.
@@ -148,7 +147,18 @@ Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. In Vita3K 
 - **LiveArea** da SteamGridDB, scaricata durante la build e mai nel repository; autori in `livearea.py`.
 
 **VPK del 2026-12-28 (secondo, 6.443.088 byte, SHA-256 `123c3852...`)**: 66 shader pronti. In Vita3K, da memoria vuota e fino alla partita, nessuno
-da compilare. Sulla console: da provare.
+da compilare. Sulla console: 37 shader aggiunti dal pacchetto, 29 c'erano già, nessuna compilazione nel registro della prova.
+
+## Dopo la seconda prova sulla console
+- **Zone lente.** Il registro distingue due casi. A circa 30 fotogrammi il limite è la grafica. Sotto i 28 il chip aspetta: il limite è il
+  thread che legge i comandi grafici (occupato al 100%, circa 50 ms per fotogramma). Una parte del tempo cresce con i vertici riletti per sapere
+  se il test alfa serve (fino a 95.000 per fotogramma): la tabella che li ricorda aveva 4096 posti per circa 3500 valori vivi, che si
+  cacciavano a vicenda. Ora ha 16384 posti e controlla meno campioni dei valori stabili. Su Linux, nella stessa zona della partita iniziale,
+  circa 1.100 vertici per fotogramma; in Vita3K con il VPK precedente erano 27.000. Quanto si guadagni sulla console **non è misurato**.
+- **Pezzi corrotti dietro Spyro.** La profondità a W tagliava quasi subito i triangoli con un vertice dietro la telecamera. Ora il taglio
+  avviene a 10 cm da chi guarda (`max(w - n, -w)` nei vertex shader).
+- **Tasto 3D sopra i personaggi**: `panel.edb` contiene già il triangolo PlayStation accanto alla Y; `spyro_file_read` (`src/buttons.c`)
+  cambia il numero del modello nello script mentre il file viene letto. I file del gioco non vengono modificati.
 
 **Aperto**: in una corsa automatica in Vita3K (6-9 fotogrammi al secondo) Spyro è uscito dalla mappa vicino a una cornice di roccia ed è caduto
 senza fine. Non mancavano file. La stessa sequenza su Linux, a velocità normale, è andata bene e il proprietario non l'ha mai visto sulla
@@ -196,8 +206,8 @@ esclusa: chiama l'originale. Il profilo si rifà con `cmake -DTRAIN=ON` (`vita/p
 `vita/pc/floats.py` sceglie, dal registro di una build `-DCENSUS=ON`, le funzioni pesanti con i decimali sempre allineati a 4 byte.
 
 ## Prossimi passi
-1. Seconda prova sulla console: colori, vibrazioni, fermi, costo del 16:9.
-2. Raccogliere gli shader degli altri livelli dalla console. Il limite è la grafica: meno scene per fotogramma, antialiasing (`FIFS_MSAA=0`).
+1. Terza prova sulla console: zone lente (con `DAH2_PROF_SECS=20` in `env.txt` il registro dice in quali fasi va il tempo), pezzi corrotti.
+2. Raccogliere gli shader degli altri livelli dalla console.
 3. Filmati.
 
 ## Licenze

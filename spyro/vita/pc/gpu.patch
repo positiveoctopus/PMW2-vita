@@ -26,11 +26,11 @@
 -    "  gl_Position = vec4((a_pos.x * u_vp.x - 1.0) * w, (a_pos.y * u_vp.y - 1.0) * w,\n"
 -    "                     (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
 +    "  gl_Position = vec4((a_pos.x * u_vp.x - (1.0 + u_vp.x*0.03125)) * w, (a_pos.y * u_vp.y - (1.0 + u_vp.y*0.03125)) * w,\n"
-+    "                     u_vp.w > 0.0 ? max(w - u_vp.w, -w) : (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
++    "                     u_vp.w > 0.0 ? (w > 0.0 ? max(w - u_vp.w, -w) : w - u_vp.w) : (a_pos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
      "  v_d0 = a_d0; v_d1 = a_d1; v_fog = a_fog;\n"
      "  v_t0 = vec4(a_t0.xy*u_tsv[0].xy, a_t0.zw); v_t1 = vec4(a_t1.xy*u_tsv[1].xy, a_t1.zw);\n"
      "  v_t2 = vec4(a_t2.xy*u_tsv[2].xy, a_t2.zw); v_t3 = vec4(a_t3.xy*u_tsv[3].xy, a_t3.zw);\n"
-@@ -4030,6 +4042,21 @@
+@@ -4030,6 +4042,23 @@
      return rt;
  }
  
@@ -40,6 +40,8 @@
 +// written by every fragment shader (slow on the Vita); 1 - n / w sorts the same way, and with n at 10 cm rather than the title's 1 mm it
 +// is a hundred times finer. What is nearer than n is kept, all at depth 0. RECOMP_GPU_WBUF=<times the title's nearest w> (100); 0: z as before
 +// Twice n, for depths from -1 to 1; 0: not a W buffer
++// (Only in front of the viewer is what is nearer than n brought to depth 0: done behind too, a triangle that passes the viewer was cut
++// at once and most of it was missing, near walls and with a wide view)
 +// (The 0.03125 in the vertex shaders: the title's viewports begin at 0.53125, which the NV2A, whose positions stop at sixteenths of a pixel,
 +// takes as 0.5. Without it a picture as large as the screen left the first row and column as they were: a thin coloured line)
 +static float gpu_wnear(void)
@@ -52,7 +54,7 @@
  static void gpu_set_uniforms(GpuLocs *l, const GpuRT *rt, float ts[4][4])
  {
      float u[30][4];
-@@ -4067,7 +4094,7 @@
+@@ -4067,7 +4096,7 @@
          memcpy(raw + 8, s_gpu.rc.factor1, 32);
          raw[16] = s_gpu.rc.final_c0; raw[17] = s_gpu.rc.final_c1;
          raw[18] = s_gpu.fog_color; raw[19] = (s_gpu.alpha_ref & 0xFF) | zf << 8;
@@ -61,7 +63,7 @@
          memcpy(raw + 21, s_gpu.fog_param, 8);
          raw[23] = (uint32_t)rt->lw | (uint32_t)rt->h << 16;
          memcpy(raw + 24, ts, 64);
-@@ -4076,7 +4103,7 @@
+@@ -4076,7 +4105,7 @@
          memcpy(l->raw, raw, sizeof raw);
      }
      u[0][0] = 2.0f / (float)rt->lw; u[0][1] = 2.0f / (float)rt->h;
@@ -70,7 +72,7 @@
      for (st = 0; st < 8; st++) {
          nv2a_rc_unpack(s_gpu.rc.factor0[st], u[1 + st]);
          nv2a_rc_unpack(s_gpu.rc.factor1[st], u[9 + st]);
-@@ -4285,7 +4312,7 @@
+@@ -4285,7 +4314,7 @@
      }
      if (param & 0xF0) {
          float c[4];
@@ -79,17 +81,117 @@
          glColorMask((param & 0x20) != 0, (param & 0x40) != 0, (param & 0x80) != 0, (param & 0x10) != 0);
          glClearColor(c[0], c[1], c[2], c[3]);
          bits |= GL_COLOR_BUFFER_BIT;
-@@ -5196,8 +5223,8 @@
+@@ -5196,8 +5225,8 @@
                   (used_in & 2u) ? "V1" : "vec4(0.0)");
      sb_add(&b, "  v_fog = u_fogp.x > 0.5 ? clamp(f, 0.0, 1.0) : 1.0;\n"
                 "  float w = oPos.w;\n"
 -               "  gl_Position = vec4((oPos.x * u_vp.x - 1.0) * w, (oPos.y * u_vp.y - 1.0) * w,\n"
 -               "                     (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
 +               "  gl_Position = vec4((oPos.x * u_vp.x - (1.0 + u_vp.x*0.03125)) * w, (oPos.y * u_vp.y - (1.0 + u_vp.y*0.03125)) * w,\n"
-+               "                     u_vp.w > 0.0 ? max(w - u_vp.w, -w) : (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
++               "                     u_vp.w > 0.0 ? (w > 0.0 ? max(w - u_vp.w, -w) : w - u_vp.w) : (oPos.z * u_vp.z * 2.0 - 1.0) * w, w);\n"
                 "%s"
                 "  v_d0 = oD0; v_d1 = oD1;\n"
                 "  v_t0 = vec4(oT0.xy*u_tsv[0].xy, oT0.zw); v_t1 = vec4(oT1.xy*u_tsv[1].xy, oT1.zw);\n"
+@@ -5510,11 +5539,14 @@
+     return viv_sane(viv(lo, hi));
+ }
+ static VIv s_vin[16][4];          /* this draw's input ranges, filled on demand */
+-#define RANGE_SLOTS 4096
+-typedef struct { uint32_t key[5], chk; VIv r; uint8_t used; } RangeEnt;
++/* spyro: 3500 ranges a frame. In 4096 slots, 4 looks each, a third of them pushed each other out and was scanned again every frame */
++#define RANGE_BITS 14
++#define RANGE_LOOKS 8
++#define RANGE_SLOTS (1 << RANGE_BITS)
++typedef struct { uint32_t key[5], chk[3]; VIv r; uint8_t used, same; } RangeEnt;
+ static RangeEnt s_range[RANGE_SLOTS];
+ static RangeEnt *s_range_pending;
+-static uint32_t s_range_key[5], s_range_chk;
++static uint32_t s_range_key[5], s_range_chk[3];
+ static uint32_t s_vin_have[16];
+ static int s_vin_noscan;          /* inputs read as unknown, without scanning (first try) */
+ static int s_at_reference;        /* debug (RECOMP_ATEST_VERIFY): the plain analysis, for comparison */
+@@ -5565,29 +5597,38 @@
+      * values so a rewritten buffer is scanned again. On the Vita a scan is
+      * one cache miss per vertex -- thousands per alpha-tested draw. */
+     {
+-        uint32_t key[5], chk = 2166136261u, slot, w, step = cnt > 8 ? cnt / 8 : 1, bytes;
++        uint32_t key[5], chk[3], slot, w, g, have = 0, step = cnt > 8 ? cnt / 8 : 1, bytes;
+         RangeEnt *e;
+         bytes = (a->type == 2) ? 4u : (a->type == 1 ? 2u : 1u);
+         key[0] = s_gpu.inline_active ? 0xFFFFFFFFu : a->offset;
+         key[1] = a->stride | (uint32_t)a->type << 16 | c << 24;
+         key[2] = s_at_mini; key[3] = cnt; key[4] = 0;
+-        for (i = 0; i < cnt; i += step) {
+-            uint32_t x = 0;
+-            memcpy(&x, base + (size_t)i * a->stride + c * bytes, bytes);
+-            chk = (chk ^ x) * 16777619u;
+-        }
+-        { uint32_t x = 0; memcpy(&x, base + (size_t)(cnt - 1) * a->stride + c * bytes, bytes); chk = (chk ^ x) * 16777619u; }
++        /* spyro: the samples in three groups. A range found the same eight times in a row has one group read a frame, all of them every
++         * three frames: each sample is a cache miss, and there are 3500 ranges */
++#define RANGE_SUM(g) do { uint32_t h_ = 2166136261u, q_; \
++            for (q_ = (g); q_ < 9; q_ += 3) { \
++                uint32_t x_ = 0, at_ = q_ == 8 ? cnt - 1 : q_ * step; \
++                if (at_ >= cnt) at_ = cnt - 1; \
++                memcpy(&x_, base + (size_t)at_ * a->stride + c * bytes, bytes); h_ = (h_ ^ x_) * 16777619u; } \
++            chk[g] = h_; have |= 1u << (g); } while (0)
+         {   /* aligned offsets and similar meshes differ only in a few
+              * bits: mix everything, take the top bits */
+             uint32_t hh = 2166136261u;
+             for (w = 0; w < 4; w++) { hh ^= key[w]; hh *= 16777619u; hh ^= hh >> 13; }
+             hh *= 2654435761u;
+-            slot = hh >> (32 - 12);
++            slot = hh >> (32 - RANGE_BITS);
+         }
+-        for (w = 0; w < 4; w++) {
++        for (w = 0; w < RANGE_LOOKS; w++) {
+             e = &s_range[(slot + w) & (RANGE_SLOTS - 1)];
+             if (e->used && gpu_weq(e->key, key, sizeof key)) {
+-                if (e->chk == chk && !s_gpu.inline_active) {
++                int ok = !s_gpu.inline_active;
++                if (ok && e->same >= 8) {
++                    g = (s_gpu_frame + slot) % 3u; RANGE_SUM(g); ok = e->chk[g] == chk[g];
++                } else if (ok) {
++                    for (g = 0; g < 3; g++) { RANGE_SUM(g); if (e->chk[g] != chk[g]) ok = 0; }
++                }
++                if (ok) {
++                    if (e->same < 8) e->same++;
+                     s_range_hits++;
+                     s_vin[n][comp] = e->r;
+                     return e->r;
+@@ -5597,10 +5638,11 @@
+             }
+             if (!e->used) break;
+         }
+-        if (w == 4) e = &s_range[slot];
++        if (w == RANGE_LOOKS) e = &s_range[slot];
+         s_range_pending = e;
+         memcpy(s_range_key, key, sizeof key);
+-        s_range_chk = chk;
++        for (g = 0; g < 3; g++) if (!(have & 1u << g)) RANGE_SUM(g);
++        memcpy(s_range_chk, chk, sizeof chk);
+         s_range_verts += cnt;
+ #if !defined(__vita__)
+         {   static int dbg = -1; static uint32_t lastf, nf;
+@@ -5609,7 +5651,7 @@
+                 if (lastf != s_gpu_frame) { lastf = s_gpu_frame; nf = 0; }
+                 if (nf++ < 12)
+                     fprintf(stderr, "[RANGE] f%u miss key %08X %08X %u %u inline %d chk %08X slot %u used %d\n",
+-                            s_gpu_frame, key[0], key[1], key[2], key[3], s_gpu.inline_active, chk, slot, e->used);
++                            s_gpu_frame, key[0], key[1], key[2], key[3], s_gpu.inline_active, chk[0], slot, e->used);
+             }
+         }
+ #endif
+@@ -5652,7 +5694,8 @@
+         RangeEnt *e = s_range_pending;
+         e->used = 1;
+         memcpy(e->key, s_range_key, sizeof e->key);
+-        e->chk = s_range_chk;
++        memcpy(e->chk, s_range_chk, sizeof e->chk);
++        e->same = 0;
+         e->r = s_vin[n][comp];
+         s_range_pending = NULL;
+         s_range_scans++;
 --- a/gpu/nv2a_pb_exec.c
 +++ b/gpu/nv2a_pb_exec.c
 @@ -329,6 +329,7 @@
