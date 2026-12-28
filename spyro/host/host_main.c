@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /* Starts a translated XBE on the Linux test build. usage: <program> <game folder with default.xbe>
  * The guest's DbgPrint goes to stdout, everything else the runtime says to stderr. No window and no sound yet. */
 #include <signal.h>
@@ -6,6 +7,10 @@
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <dlfcn.h>
+#include <time.h>
+#include <ucontext.h>
+#include <sys/syscall.h>
 #include <execinfo.h>
 #include <sys/mman.h>
 #include "recomp_types.h"
@@ -110,6 +115,76 @@ static void *find_semaphore(void *device_ptr)
     }
 }
 
+/* SPYRO_PROF=<samples>: where the game thread's CPU time goes, one line every that many samples (one per ms of CPU,
+ * or per kernel tick); the wall clock would count the software rasteriser. */
+extern unsigned nv2a_pb_flip_count(void);
+static void *s_sample[1 << 16];
+static volatile unsigned s_samples, s_cpu_ms;
+
+static void on_sample(int sig, siginfo_t *si, void *uc)
+{
+#ifdef __i386__
+    void *pc = (void *)((ucontext_t *)uc)->uc_mcontext.gregs[REG_EIP];
+#else
+    void *pc = (void *)((ucontext_t *)uc)->uc_mcontext.gregs[REG_RIP];
+#endif
+    (void)sig;
+    s_cpu_ms += 1 + (unsigned)si->si_overrun;   /* the kernel's tick may be slower than the timer */
+    s_sample[s_samples++ & 0xFFFF] = pc;
+}
+
+static void *prof_report(void *every)
+{
+    static struct { const char *name; unsigned n; } f[8192];
+    unsigned done = 0, flips = 0, ms = 0, ms_now, step = (unsigned)(uintptr_t)every;
+    if (step > 60000) step = 60000;
+    for (;; usleep(50000)) {
+        unsigned nf = 0, i, j, now;
+        if (s_samples - done < step) continue;
+        for (i = 0; i < step; i++) {
+            Dl_info d;
+            const char *name = dladdr(s_sample[(done + i) & 0xFFFF], &d) && d.dli_sname ? d.dli_sname : "?";
+            for (j = 0; j < nf && strcmp(f[j].name, name); j++) ;
+            if (j == nf) { if (nf == 8192) continue; f[nf].name = name; f[nf++].n = 0; }
+            f[j].n++;
+        }
+        done += step;
+        now = nv2a_pb_flip_count();
+        ms_now = s_cpu_ms;
+        fprintf(stderr, "[PROF] %u ms of CPU in %u samples, frames %u-%u:", ms_now - ms, step, flips, now);
+        flips = now; ms = ms_now;
+        for (i = 0; i < 60; i++) {
+            unsigned best = 0;
+            for (j = 1; j < nf; j++) if (f[j].n > f[best].n) best = j;
+            if (!nf || !f[best].n) break;
+            fprintf(stderr, " %s=%u", f[best].name, f[best].n);
+            f[best].n = 0;
+        }
+        fprintf(stderr, "\n");
+    }
+    return NULL;
+}
+
+static void prof_start(void)
+{
+    const char *e = getenv("SPYRO_PROF");
+    struct sigaction sa = { 0 };
+    struct sigevent ev = { 0 };
+    struct itimerspec it = { { 0, 1000000 }, { 0, 1000000 } };
+    timer_t timer;
+    pthread_t t;
+    if (!e || atoi(e) < 1) return;
+    sa.sa_sigaction = on_sample; sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGPROF, &sa, NULL);
+    ev.sigev_notify = SIGEV_THREAD_ID; ev.sigev_signo = SIGPROF;
+#ifndef sigev_notify_thread_id
+#define sigev_notify_thread_id _sigev_un._tid
+#endif
+    ev.sigev_notify_thread_id = (pid_t)syscall(SYS_gettid);
+    if (timer_create(CLOCK_THREAD_CPUTIME_ID, &ev, &timer) || timer_settime(timer, 0, &it, NULL)) { perror("SPYRO_PROF"); return; }
+    pthread_create(&t, NULL, prof_report, (void *)(uintptr_t)atoi(e));
+}
+
 int main(int argc, char **argv)
 {
     char path[4096];
@@ -160,6 +235,7 @@ int main(int argc, char **argv)
         pthread_t t;
         if (device) pthread_create(&t, NULL, find_semaphore, (void *)(uintptr_t)device);
     }
+    prof_start();
     xbe_entry_point();
     fprintf(stderr, "the entry point returned\n");
     return 0;

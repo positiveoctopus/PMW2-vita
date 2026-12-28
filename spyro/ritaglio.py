@@ -1,10 +1,10 @@
 """Il minimo dei dati di Spyro per lavorare da remoto: scelta delle parti, script per Windows, ricostruzione.
 
-    python3 -I spyro/ritaglio.py script | script2 <cartella con Filelist.bin e .cfi> <uscita.ps1>
-    python3 -I spyro/ritaglio.py unisci | unisci2 <cartella con Filelist.bin e .cfi> <pezzo01> <pezzo02> ...
+    python3 -I spyro/ritaglio.py script | script2 | script3 <cartella con Filelist.bin e .cfi> <uscita.ps1>
+    python3 -I spyro/ritaglio.py unisci | unisci2 | unisci3 <cartella con Filelist.bin e .cfi> <pezzo01> <pezzo02> ...
 
 "unisci" crea accanto a Filelist.bin gli archivi Filelist.00N, della misura giusta: le parti non ricevute sono zeri.
-"script2" e "unisci2" fanno il secondo invio, che si aggiunge al primo.
+"script2"/"unisci2" e "script3"/"unisci3" fanno il secondo e il terzo invio, che si aggiungono al primo.
 """
 import re
 import struct
@@ -64,6 +64,19 @@ def ranges2(d):
             out.append([archive, at, 1 << 20])
         elif wanted(name) and gap >= 2048 and name != "concept.edb":  # 13 MB di disegni preparatori
             out.append([archive, at + size, gap])
+    return out
+
+
+def ranges3(d):
+    """Il terzo invio, per il filmato iniziale: il boss, la sua musica e altri 7 MB di voci italiane."""
+    out, files = [], entries(d)
+    for (archive, at, size, name), after in zip(files, files[1:]):
+        if name == "bossred.edb":
+            out.append([archive, at, after[1] - at])
+        elif name == "audio\\_mus_mfx_dark_gem_01.sfx":
+            out.append([archive, at, size])
+        elif name == "audio\\ita__streamdata.sfx":
+            out.append([archive, at + (1 << 20), 7 << 20])
     return out
 
 
@@ -127,14 +140,14 @@ if (-not $env:SPYRO_NO_PAUSE) { Read-Host 'Premi Invio per chiudere' }
 
 
 def main(argv):
-    if len(argv) < 3 or argv[0] not in ("script", "unisci", "script2", "unisci2"):
+    m = re.fullmatch(r"(script|unisci)([23]?)", argv[0]) if len(argv) >= 3 else None
+    if not m:
         raise SystemExit(__doc__)
     d = Path(argv[1])
-    second = argv[0].endswith("2")
-    parts = (ranges2 if second else ranges)(d)
+    parts = {"": ranges, "2": ranges2, "3": ranges3}[m[2]](d)
     total = sum(r[2] for r in parts)
     if argv[0].startswith("script"):
-        ps1 = PS1.replace("spyro_pezzo_", "spyro_extra_") if second else PS1
+        ps1 = PS1.replace("spyro_pezzo_", {"": "spyro_pezzo_", "2": "spyro_extra_", "3": "spyro_filmato_"}[m[2]])
         text = ps1.replace("@PARTI@", " ".join(",".join(map(str, r)) for r in parts))
         text = text.replace("@ARCHIVI@", ",".join(map(str, sorted({r[0] for r in parts}))))
         Path(argv[2]).write_bytes(text.replace("\n", "\r\n").encode("ascii"))
@@ -149,7 +162,7 @@ def main(argv):
         ends[archive] = max(ends.get(archive, 0), at + size)
     p = 0
     for archive, end in sorted(ends.items()):
-        with open(d / f"Filelist.{archive:03}", "r+b" if second else "wb") as f:
+        with open(d / f"Filelist.{archive:03}", "r+b" if m[2] else "wb") as f:
             for a, at, size in parts:
                 if a == archive:
                     f.seek(at)

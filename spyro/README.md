@@ -1,6 +1,6 @@
 # Spyro: A Hero's Tail (Xbox) su PS Vita: inizio del port
 
-Stato: **preparazione**. Non esiste ancora un VPK e il gioco non è mai stato avviato da questo progetto.
+Stato: **gira su Linux fino al filmato del primo livello**. Non esiste ancora un VPK: sulla Vita non è mai stato provato.
 
 ## Perché questo gioco
 - Esiste già un port PC per ricompilazione statica della versione Xbox:
@@ -51,19 +51,25 @@ Heap e memoria contigua si dividono la stessa RAM (`RECOMP_HEAP_MB`, predefinito
 I registri con un modello dietro (audio, USB) si raggiungono con `xbox_MmioRead`/`xbox_MmioWrite`, invece
 che intercettando errori di pagina.
 
-## Verificato e non verificato (2026-12-27)
+## Verificato e non verificato (2026-12-28)
 - `default.xbe` europeo: tradotte 14.023 funzioni su 14.023, 1,5 milioni di righe di C (circa 15 minuti). Compila su Linux a 32 bit.
 - **Spyro si avvia su Linux** con la finestra di memoria compatta: crea i salvataggi, inizializza USB, Direct3D e DirectSound,
-  pulisce lo schermo, avvia il secondo thread ed entra nel ciclo principale. Con i dati ritagliati
-  arriva alla scena del titolo (27/12/2026): personaggi, farfalle e cornice si vedono; sfondo e scritte no, perché mancava la
-  seconda parte dei file `.edb` (sta dopo la misura dichiarata dall'indice, fino al file seguente: `ritaglia_spyro2.ps1`).
-  I filmati `.xmv` assenti vengono saltati. La lingua è l'italiano (`RECOMP_LANGUAGE=6`).
-- Il disegnatore software fa ~1,5 fotogrammi al secondo: `RECOMP_DRAW_EVERY=30` ne disegna uno ogni 30 e fa correre il resto
+  pulisce lo schermo, avvia il secondo thread ed entra nel ciclo principale. Titolo, menu, nuova partita, salvataggio e
+  filmato iniziale di Realm 1A funzionano, in italiano (`RECOMP_LANGUAGE=6`). I filmati `.xmv` assenti vengono saltati.
+- Il filmato si blocca in `sub_001C2F20` (circa al fotogramma 2700) perché `bossred.edb` non era tra i dati ricevuti, e
+  letto come zeri: serve il terzo invio (`ritaglia_spyro3.ps1`). Il filmato non si salta con START, A o B.
+- Ogni `.edb` ha una seconda parte dopo la misura dichiarata dall'indice, fino al file seguente (`ritaglia_spyro2.ps1`).
+- **Memoria**: se la mappa delle ombre (2 MB, 1024×1024) non trova posto, il gioco spegne il test di profondità e il cielo
+  copre i personaggi. Per questo nella finestra compatta la zona del runtime sta subito sopra l'immagine
+  (`XBOX_REGION_MIN`) e non a 7 MB. Al titolo: 52,6 MB contigui usati.
+- **CPU** (`SPYRO_PROF=1000`, filmato iniziale, Xeon 2,3 GHz, `-O1` a 32 bit): 1,1-2,4 ms per fotogramma di codice del gioco,
+  oltre alle attese (ciclo del fotogramma, e `sub_00284260` che aspetta la GPU). Il disegno non è compreso. Sulla Vita: non misurato.
+- `RECOMP_PAD_SCRIPT` con `RECOMP_PAD_FRAMES=1` conta in fotogrammi: START a 700, poi A ogni 100 da 800, avvia una partita nuova.
+  I salvataggi restano tra una prova e l'altra: per ripartire da zero, `XDG_DATA_HOME=<cartella vuota>`.
+- Il disegnatore software fa ~1,5 fotogrammi al secondo: `RECOMP_DRAW_EVERY=30` ne disegna uno ogni 30 (`RECOMP_DRAW_RUN=3`: tre di fila) e fa correre il resto
   (senza disegno il titolo va a ~29 e il ciclo principale aspetta il tempo). `RECOMP_FB_DUMP=<prefisso>` scrive le immagini.
-- Memoria all'avvio: 50,9 MB contigui (un blocco da 37) più circa 1 MB di heap. Con `RECOMP_HEAP_MB=2` entra nei 64 MB,
-  con meno di 3 MB liberi: da ricontrollare in gioco.
 - `tests/xbox/run.sh` (circa 10 secondi): il nostro programma Xbox gira a 64 e 32 bit con i risultati attesi.
-- **Non verificato**: uso del menu, livelli, audio, qualunque cosa sulla Vita, prestazioni.
+- **Non verificato**: gioco vero e proprio (muovere Spyro), audio, alcune immagini nere tra quelle salvate, qualunque cosa sulla Vita, prestazioni.
 
 Comandi: `spyro/fetch.sh`, `spyro/translate.sh`, `spyro/build_spyro_linux.sh`, `spyro/run_linux.sh 30`;
 `spyro/where_linux.sh` dice dove è fermo il gioco.
@@ -87,9 +93,8 @@ xboxrecomp che gira su Vita. L'autore dichiara 57,7-60 FPS, a **500 MHz** con Ca
 prima scelta quando il renderer andava scritto da zero; resta l'alternativa se vitaGL risultasse il limite misurato.
 
 ## Prossimi passi
-1. Dati del disco (`estrai_xbe.py --tutto`), poi arrivare al menu su Linux.
-2. Misurare il costo CPU per fotogramma. Se è troppo per la Vita, dirlo prima di proseguire.
-3. Portare Spyro sul runtime Vita di FIFA Street 2; primo VPK da provare sulla console.
+1. Portare Spyro sul runtime Vita di FIFA Street 2; primo VPK da provare sulla console.
+2. Con il terzo invio: finire il filmato e muovere Spyro in Realm 1A su Linux.
 
 ## Licenze
 In questo repository non c'è codice di spyro-aht-pc: viene scaricato in `work/`. Ciò che ne deriverà (renderer, avvio)

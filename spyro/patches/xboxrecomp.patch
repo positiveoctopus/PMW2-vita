@@ -292,7 +292,7 @@ index 87f3677..9d7fada 100644
                  break;  /* rest of the table is empty */
              }
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index e79d0ce..8d1ae36 100644
+index e79d0ce..6190fe6 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -118,6 +118,9 @@ static uint32_t dma_resolve(uint32_t offset)
@@ -314,7 +314,18 @@ index e79d0ce..8d1ae36 100644
      }
  
      switch (a->type) {
-@@ -964,7 +967,7 @@ static void clear_surface(uint32_t param)
+@@ -622,6 +625,10 @@ static uint32_t surface_bpp(void);
+ 
+ static void note_drawn(void)
+ {
++    /* A swizzled surface (SET_SURFACE_FORMAT type 2) is a texture, never the
++     * screen: Spyro's 1024x1024 shadow map is larger than its frame. */
++    if (((s_gpu.format >> 8) & 0xF) == 2)
++        return;
+     if (!s_gpu.drawn_stale && s_gpu.drawn_offset
+         && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)
+         return;
+@@ -964,7 +971,7 @@ static void clear_surface(uint32_t param)
           * its 128x128 shadow maps whole but draws them through a 124x124
           * clip, and samples them clamped -- the ring the clip leaves must be
           * the clear colour, or everything outside a shadow is dark. */
@@ -323,7 +334,7 @@ index e79d0ce..8d1ae36 100644
          uint32_t sw = 1u << ((s_gpu.format >> 16) & 0xF);
          uint32_t sh = 1u << ((s_gpu.format >> 24) & 0xF);
          uint32_t x0 = s_gpu.clip_x, x1 = s_gpu.clip_x + s_gpu.clip_w;
-@@ -988,7 +991,7 @@ static void clear_surface(uint32_t param)
+@@ -988,7 +995,7 @@ static void clear_surface(uint32_t param)
              }
      } else
      for (y = 0; y < s_gpu.clip_h; y++) {
@@ -332,7 +343,7 @@ index e79d0ce..8d1ae36 100644
                       + (size_t)(s_gpu.clip_y + y) * s_gpu.pitch;
          if (bpp == 4) {
              uint32_t *p = (uint32_t *)row + s_gpu.clip_x;
-@@ -1472,7 +1475,7 @@ static int surface_begin_batch(const uint8_t *mem)
+@@ -1472,7 +1479,7 @@ static int surface_begin_batch(const uint8_t *mem)
  
      if (surface_hits_image(base, (s_gpu.clip_y + s_gpu.clip_h) * s_gpu.pitch))
          return 0;
@@ -341,7 +352,28 @@ index e79d0ce..8d1ae36 100644
      return 1;
  }
  
-@@ -3029,7 +3032,7 @@ static void fetch_attr_run(const VertexAttr *a, uint32_t lo, uint32_t nverts, fl
+@@ -2483,13 +2490,16 @@ static void xf_rows(const XfTri *T, int y0, int step, XfCount *cnt)
+     const float *a = T->a, *b = T->b, *c = T->c;
+     const Nv2aVshOutput *va = T->va, *vb = T->vb, *vc = T->vc;
+     int x, y, k;
++    /* Edges in double: in float the two triangles of a shared edge round
++     * differently and both miss pixels along it, a dotted line of background. */
++    double ax = a[0], ay = a[1], bx = b[0], by = b[1], cx = c[0], cy = c[1];
+ 
+     for (y = y0; y < T->maxy; y += step) {
+         for (x = T->minx; x < T->maxx; x++) {
+-            float px = (float)x + 0.5f, py = (float)y + 0.5f;
+-            float w0 = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+-            float w1 = (c[0] - b[0]) * (py - b[1]) - (c[1] - b[1]) * (px - b[0]);
+-            float w2 = (a[0] - c[0]) * (py - c[1]) - (a[1] - c[1]) * (px - c[0]);
++            double px = x + 0.5, py = y + 0.5;
++            double w0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
++            double w1 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
++            double w2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+             float l0, l1, l2, z, col[4], pw;
+             uint32_t argb;
+             if (!((w0 >= 0 && w1 >= 0 && w2 >= 0)
+@@ -3029,7 +3039,7 @@ static void fetch_attr_run(const VertexAttr *a, uint32_t lo, uint32_t nverts, fl
      uint64_t at = (uint64_t)a->offset + (uint64_t)lo * a->stride;
      uint64_t last = at + (uint64_t)(nverts - 1) * a->stride;
      uint32_t i, k, n = a->size < 4 ? a->size : 4, stride = a->stride;
@@ -350,7 +382,7 @@ index e79d0ce..8d1ae36 100644
  
      if (s_gpu.inline_active || !a->offset || !guest_span_ok(at, attr_elem_bytes(a))
          || !guest_span_ok(last, attr_elem_bytes(a))
-@@ -3516,12 +3519,36 @@ static void raster_batch_program(void)
+@@ -3516,12 +3526,45 @@ static void raster_batch_program(void)
          backend_flush(!s_xf_no_tex);
  }
  
@@ -373,7 +405,16 @@ index e79d0ce..8d1ae36 100644
 +        return;
 +    if (!s_draw_skip)
 +        dump_surface_bmp();
-+    s_draw_skip = s_gpu.flips % (uint32_t)every != 0;
++    {
++        /* RECOMP_DRAW_RUN=<n>: n frames in a row each time (effects that
++         * reuse the previous frame need it); every one is dumped. */
++        static int run = 0;
++        if (!run) {
++            const char *e = getenv("RECOMP_DRAW_RUN");
++            run = e && atoi(e) > 1 ? atoi(e) : 1;
++        }
++        s_draw_skip = s_gpu.flips % (uint32_t)every >= (uint32_t)run;
++    }
 +}
 +
  static void raster_batch(void)
@@ -387,7 +428,7 @@ index e79d0ce..8d1ae36 100644
      if (s_gpu.idx_count < 3)
          return;
      if (batch_uses_program() || batch_is_ffp()) {
-@@ -3647,6 +3674,7 @@ static void frame_trace_flip(void)
+@@ -3647,6 +3690,7 @@ static void frame_trace_flip(void)
              return;
          fclose(f);
          s_ftrace = 2;
@@ -395,7 +436,7 @@ index e79d0ce..8d1ae36 100644
          fprintf(stderr, "[FTRACE] frame begins (flip %u)\n", s_gpu.flips);
      }
  }
-@@ -3793,7 +3821,7 @@ static void draw_primitive(void)
+@@ -3793,7 +3837,7 @@ static void draw_primitive(void)
                      if (!at->offset || !at->size)
                          continue;
                      for (k = 0; k < 64; k++)
@@ -404,7 +445,7 @@ index e79d0ce..8d1ae36 100644
                      fprintf(stderr, "  [GPU]   attr%-2u off 0x%08X type %u"
                                      " size %u stride %-3u  %u/64 bytes set\n",
                              a, at->offset, at->type, at->size, at->stride, nz);
-@@ -3807,7 +3835,7 @@ static void draw_primitive(void)
+@@ -3807,7 +3851,7 @@ static void draw_primitive(void)
                  uint32_t k;
                  fprintf(stderr, "  [GPU]   bytes @0x%08X:", s_gpu.attr[0].offset);
                  for (k = 0; k < 32; k++)
@@ -413,7 +454,7 @@ index e79d0ce..8d1ae36 100644
                  fprintf(stderr, "\n");
                  fprintf(stderr, "  [GPU]   indices:");
                  for (k = 0; k < s_gpu.idx_count && k < 8; k++)
-@@ -4208,7 +4236,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4208,7 +4252,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
       * held 0xFF000000 at times, which put the write outside guest memory). */
      if (subch == 0 && method == 0x1D70 && s_sem_va) {
          uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
@@ -422,7 +463,7 @@ index e79d0ce..8d1ae36 100644
          return;
      }
      if (!inited) {
-@@ -4516,6 +4544,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4516,6 +4560,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                           ? (s_gpu.flip_write + 1) % s_gpu.flip_modulo
                           : s_gpu.flip_write + 1;
          s_gpu.flips++;
@@ -985,7 +1026,7 @@ index d9f0257..daca114 100644
      if (g_heap_block_count < XBOX_HEAP_MAX_BLOCKS) {
          g_heap_blocks[g_heap_block_count].addr = result;
 diff --git a/src/kernel/xbox_memory_layout.h b/src/kernel/xbox_memory_layout.h
-index 6ca9477..a38f815 100644
+index 6ca9477..652c3e8 100644
 --- a/src/kernel/xbox_memory_layout.h
 +++ b/src/kernel/xbox_memory_layout.h
 @@ -23,6 +23,7 @@
@@ -996,7 +1037,19 @@ index 6ca9477..a38f815 100644
  #include <stdint.h>
  
  #ifdef __cplusplus
-@@ -491,7 +492,12 @@ extern RECOMP_TLS uint32_t g_fs_base;
+@@ -400,7 +401,11 @@ typedef union RecompXmm {
+  * fit before sees exactly the old addresses. Offsets inside the region are
+  * the old ones relative to 0x00700000. Valid once xbox_MemoryLayoutInit has
+  * loaded the sections; nothing reads them earlier. */
++#ifdef XBOX_COMPACT_WINDOW
++#define XBOX_REGION_MIN         0x00100000u  /* right above the image: the gap would come out of the 64 MB */
++#else
+ #define XBOX_REGION_MIN         0x00700000u
++#endif
+ #define XBOX_REGION_KDATA_OFF   0x00040000u  /* kernel data exports */
+ #define XBOX_REGION_TLS_OFF     0x00060000u  /* fake TLS structure (fs:[0x28]) */
+ #define XBOX_REGION_PRCB_OFF    0x00061000u  /* zeroed KPCR Prcb stand-in */
+@@ -491,7 +496,12 @@ extern RECOMP_TLS uint32_t g_fs_base;
   * ================================================================ */
  
  /** Base VA of the dynamic heap area (above stack). */
@@ -1009,7 +1062,7 @@ index 6ca9477..a38f815 100644
  
  /** Exclusive top of the dynamic heap: the end of RAM for this run. Runtime,
   *  not a macro, because RAM size is now configurable (retail 64 MB vs devkit
-@@ -510,8 +516,13 @@ extern RECOMP_TLS uint32_t g_fs_base;
+@@ -510,8 +520,13 @@ extern RECOMP_TLS uint32_t g_fs_base;
   * Letting the ordinary heap serve the whole mapped range keeps every
   * allocation inside one allocator the guest already understands.
   */
