@@ -123,9 +123,48 @@ convertitore x87 non conosceva. In `mmio_undo.py`: i commenti dentro le condizio
 Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. Il 16:9 del gioco (`RECOMP_WIDESCREEN=1`) non trova una modalità
 video e si ferma all'avvio: per ora 4:3 al centro. In Vita3K la schermata dei diritti iniziale resta nera, su Linux si vede.
 
+## Funzioni native e ottimizzazione
+Come per PMW2: si misura dove va il tempo, si riscrivono a mano in C e NEON le funzioni che pesano, si verifica che diano gli stessi bit.
+Sono 19, in `vita/src/native.c`: matrici, animazioni, collisioni, visibilità, ordinamento, invio dei disegni. `sub_001B92A0`, il ciclo che
+aspetta il fotogramma, ora dorme invece di girare a vuoto. Le funzioni grandi che impostano lo stato grafico (`0022EBB0`, `00233CE0`,
+`002338A0`) restano tradotte. Il VPK si compila con LTO, `-O3` e il profilo di una partita (`vita/pgo/`: solo nomi `sub_` e conteggi).
+
+Istruzioni ARM per chiamata, contate con `qemu` (`vita/pc/arm/cost.sh`) su dati casuali. È un conteggio, non un tempo sulla console:
+
+| Funzione | Che cosa fa | Prima | Ora |
+| --- | --- | ---: | ---: |
+| `sub_00274F08` | da decimale a intero | 514 | 38 |
+| `sub_0023F110` | scatola attraverso una matrice | 618 | 54 |
+| `sub_001EC5C0` | scatola sullo schermo | 1993 | 321 |
+| `sub_0029741D` | matrice per matrice | 1538 | 335 |
+| `sub_001D1DE0` | tronco visivo | 1920 | 467 |
+| `sub_001BB110` | ordinamento (da bolle a inserimento) | 14387 | 3908 |
+| `sub_00286680` | costanti del vertex shader | 419 | 156 |
+| `sub_0028D1C0` | matrice per matrice (SSE) | 109 | 62 |
+| `sub_001EC780` | albero BSP | 213 | 146 |
+| `sub_00286630` | una costante del vertex shader | 48 | 33 |
+| `sub_00297170` | trasposta | 58 | 40 |
+| `sub_002970D7` | vettore per matrice | 148 | 116 |
+
+`00239790` (animazioni), `00201520`, `002313D0`, `001D9280`, `00286CF0` e `002884F0` hanno bisogno del resto del gioco: istruzioni non confrontate.
+
+Con le chiamate contate in una partita di 11.400 fotogrammi, il risparmio vale in media circa 700.000 istruzioni ARM a fotogramma. Su Linux
+(x86, `-O1`, senza NEON, LTO e profilo) il codice del gioco prende l'11% di campioni in meno nella stessa finestra di 50 secondi, soprattutto
+filmato, e i caricamenti durano uguale. Quanto renda LTO con il profilo, e quanti fotogrammi si guadagnino sulla console, **non è misurato**.
+
+| Comando | Che cosa verifica |
+| --- | --- |
+| `vita/pc/check_native.sh <secondi> [tasti]` | nel gioco vero, originale e nativa sugli stessi dati, e confronto dei byte che lasciano. `NATIVE_SAME=1`: originale due volte, per controllo |
+| `vita/pc/arm/test.sh [casi]` | il codice NEON contro quello normale, da ARM (`gcc-arm-linux-gnueabihf`, `qemu-user-static`) |
+| `vita/pc/arm/cost.sh <build Vita senza native>` | la tabella qui sopra |
+
+Esito del 2026-12-28: 18 funzioni, tra 8.000 e 65.000 confronti ciascuna, dal titolo al livello giocato, **nessuna differenza**. `sub_001B92A0` è
+esclusa: chiama l'originale. Il profilo si rifà con `cmake -DTRAIN=ON` (`vita/pc`), una partita, e `llvm-profdata merge --sparse`.
+`vita/pc/floats.py` sceglie, dal registro di una build `-DCENSUS=ON`, le funzioni pesanti con i decimali sempre allineati a 4 byte.
+
 ## Prossimi passi
 1. Prova sulla console: avvio, `boot.log`, fotogrammi al secondo.
-2. Con quei numeri: profilo, funzioni da riscrivere, eventuale taglio di ombre e bagliore.
+2. Con quei numeri: altre funzioni da riscrivere, eventuale taglio di ombre e bagliore.
 3. 16:9 e suono dei filmati.
 
 ## Licenze

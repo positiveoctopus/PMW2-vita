@@ -16,10 +16,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
 
 #include <xbox/xboxrecomp.h>
+
+#ifndef SIGEV_THREAD_ID
+#define SIGEV_THREAD_ID 4
+#endif
 
 #define ENTRY_POINT 0x0026E189
 #define CODE_START 0x00011000
@@ -82,6 +87,70 @@ static void stack_handler(int sig, siginfo_t *info, void *context) {
 	line[length++] = '\n';
 	write(2, line, length);
 }
+
+// SPYRO_PROF=<from>:<to> (seconds of the run): where the game's thread is, four samples a millisecond (the processor's own clock ticks too slowly for it),
+// written at the end of that time as "[SAMPLE] <count> <function>"
+#define SAMPLES (1 << 19)
+static uintptr_t *samples;
+static volatile uint32_t sample_count;
+
+static void sample_handler(int sig, siginfo_t *info, void *context) {
+	const uint32_t i = sample_count;
+	if (i < SAMPLES) {
+		samples[i] = ((ucontext_t *)context)->uc_mcontext.gregs[REG_RIP];
+		sample_count = i + 1;
+	}
+}
+
+static int sample_order(const void *a, const void *b) {
+	const uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
+	return x < y ? -1 : x > y;
+}
+
+static void *sample_thread(void *arg) {
+	unsigned from = 0, to = 0;
+	timer_t timer;
+	sscanf(getenv("SPYRO_PROF"), "%u:%u", &from, &to);
+	samples = malloc(SAMPLES * sizeof(*samples));
+	struct sigaction action = { .sa_sigaction = sample_handler, .sa_flags = SA_SIGINFO | SA_RESTART };
+	sigaction(SIGPROF, &action, NULL);
+	struct sigevent event = { .sigev_notify = SIGEV_THREAD_ID, .sigev_signo = SIGPROF };
+	event._sigev_un._tid = getpid();	// the first thread is the game's
+	if (timer_create(CLOCK_MONOTONIC, &event, &timer))
+		return NULL;
+	sleep(from);
+	const struct itimerspec every = { { 0, 250000 }, { 0, 250000 } }, never = { 0 };
+	timer_settime(timer, 0, &every, NULL);
+	sleep(to - from);
+	timer_settime(timer, 0, &never, NULL);
+	usleep(10000);
+	qsort(samples, sample_count, sizeof(*samples), sample_order);
+	fprintf(stderr, "[SAMPLE] %u in %u seconds\n", sample_count, to - from);
+	const char *name = NULL;
+	uint32_t run = 0;
+	for (uint32_t i = 0; i <= sample_count; i++) {
+		Dl_info symbol = { 0 };
+		const char *next = NULL;
+		if (i < sample_count)
+			next = dladdr((void *)samples[i], &symbol) && symbol.dli_sname ? symbol.dli_sname : symbol.dli_fname ? symbol.dli_fname : "?";
+		if (name && (!next || strcmp(next, name))) {
+			fprintf(stderr, "[SAMPLE] %u %s\n", run, name);
+			run = 0;
+		}
+		name = next;
+		run++;
+	}
+	return NULL;
+}
+
+#ifdef TRAIN
+// The counts of clang's instrumentation, when the test is stopped
+extern int __llvm_profile_write_file(void);
+static void train_end(int sig) {
+	__llvm_profile_write_file();
+	_exit(0);
+}
+#endif
 
 static void *hardware_thread(void *arg) {
 	uint32_t current = 0;
@@ -173,6 +242,11 @@ int main(int argc, char *argv[]) {
 	recomp_dispatch_init();
 	pthread_t thread;
 	pthread_create(&thread, NULL, hardware_thread, NULL);
+	if (getenv("SPYRO_PROF"))
+		pthread_create(&thread, NULL, sample_thread, NULL);
+#ifdef TRAIN
+	signal(SIGTERM, train_end);
+#endif
 	xbox_WatchdogStart();
 	printf("Entering the game at 0x%08X\n", ENTRY_POINT);
 	xbe_entry_point();

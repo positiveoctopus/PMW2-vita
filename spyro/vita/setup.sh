@@ -23,6 +23,7 @@ touch "$N"/src/{native,d3d,logic}.c   # postgen.py reads them
 [ ! -s "$S/vita.patch" ] || patch -s -p1 -d "$N" < "$S/vita.patch"
 cp "$S"/src/* "$N/src/"
 cp -r "$S/art" "$N/art"
+[ ! -d "$S/pgo" ] || cp -r "$S/pgo" "$N/pgo"
 # Only what changed is touched, so that a rebuild stays short
 mkdir -p "$V/tree"
 rsync -rc --delete --exclude /inc/vgl "$N/" "$V/tree/"

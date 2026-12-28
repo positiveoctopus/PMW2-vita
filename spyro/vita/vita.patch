@@ -1,5 +1,5 @@
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/CMakeLists.txt tree/CMakeLists.txt
---- base/CMakeLists.txt	2026-12-28 01:48:40.155598432 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/CMakeLists.txt tree/CMakeLists.txt
+--- base/CMakeLists.txt	2026-12-28 05:52:08.142604554 +0000
 +++ tree/CMakeLists.txt	2026-12-28 00:29:14.132017659 +0000
 @@ -1,4 +1,4 @@
 -# FIFA Street (Xbox) for the PS Vita. Derived from DestroyAllHumans2-Vita's build (MIT).
@@ -42,8 +42,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/CMakeLists.txt tree/CMak
  vita_create_vpk(spyroaht.vpk ${VITA_TITLEID} eboot.bin VERSION ${VITA_VERSION} NAME ${VITA_APP_NAME}
  	FILE ${ART}/icon0.png sce_sys/icon0.png
  	FILE ${ART}/bg.png sce_sys/livearea/contents/bg.png
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_bridge.c tree/ext/src/kernel/kernel_bridge.c
---- base/ext/src/kernel/kernel_bridge.c	2026-12-28 01:48:40.163070435 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/kernel_bridge.c tree/ext/src/kernel/kernel_bridge.c
+--- base/ext/src/kernel/kernel_bridge.c	2026-12-28 05:52:08.148663479 +0000
 +++ tree/ext/src/kernel/kernel_bridge.c	2026-12-28 00:51:29.472322398 +0000
 @@ -4308,6 +4308,9 @@
          size.QuadPart = 0;
@@ -55,8 +55,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_br
          BRIDGE_MEM32(out_va +  0) = 0;                       /* StartingOffset */
          BRIDGE_MEM32(out_va +  4) = 0;
          BRIDGE_MEM32(out_va +  8) = (uint32_t)size.LowPart;  /* PartitionLength */
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_file.c tree/ext/src/kernel/kernel_file.c
---- base/ext/src/kernel/kernel_file.c	2026-12-28 01:48:40.163497687 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/kernel_file.c tree/ext/src/kernel/kernel_file.c
+--- base/ext/src/kernel/kernel_file.c	2026-12-28 05:52:08.149190745 +0000
 +++ tree/ext/src/kernel/kernel_file.c	2026-12-28 01:01:44.921967983 +0000
 @@ -16,6 +16,7 @@
  
@@ -114,8 +114,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_fi
              IoStatusBlock->Status = STATUS_SUCCESS;
              IoStatusBlock->Information = sizeof(XBOX_FILE_FS_SIZE_INFORMATION);
              return STATUS_SUCCESS;
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_path.c tree/ext/src/kernel/kernel_path.c
---- base/ext/src/kernel/kernel_path.c	2026-12-28 01:48:40.163676231 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/kernel_path.c tree/ext/src/kernel/kernel_path.c
+--- base/ext/src/kernel/kernel_path.c	2026-12-28 05:52:08.149523126 +0000
 +++ tree/ext/src/kernel/kernel_path.c	2026-12-28 00:56:59.611845975 +0000
 @@ -523,6 +523,75 @@
          xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH, "mkdir %s: %s", tmp, strerror(errno));
@@ -300,8 +300,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_pa
          /* dah2: record + print like the Win32 backend does, so the bridge's
           * [FILE] status line can be paired with what was opened. */
          {
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_xbox.c tree/ext/src/kernel/kernel_xbox.c
---- base/ext/src/kernel/kernel_xbox.c	2026-12-28 01:48:40.163900199 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/kernel_xbox.c tree/ext/src/kernel/kernel_xbox.c
+--- base/ext/src/kernel/kernel_xbox.c	2026-12-28 05:52:08.149765912 +0000
 +++ tree/ext/src/kernel/kernel_xbox.c	2026-12-28 00:56:35.699366156 +0000
 @@ -158,7 +158,9 @@
              const char *ws = getenv("RECOMP_WIDESCREEN");
@@ -314,8 +314,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_xb
              if (vf && vf[0]) *(PULONG)Value = (ULONG)strtoul(vf, NULL, 16);
              if (Type) *Type = 4; /* REG_DWORD */
              if (ResultLength) *ResultLength = sizeof(ULONG);
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/nv2a_pb_exec.c tree/ext/src/kernel/nv2a_pb_exec.c
---- base/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 01:48:40.164593676 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/ext/src/kernel/nv2a_pb_exec.c tree/ext/src/kernel/nv2a_pb_exec.c
+--- base/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 05:52:08.150617814 +0000
 +++ tree/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 00:43:03.249871973 +0000
 @@ -619,6 +619,10 @@
  
@@ -328,8 +328,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/nv2a_pb_e
      if (!s_gpu.drawn_stale && s_gpu.drawn_offset
          && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)
          return;
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/checks.c tree/src/checks.c
---- base/src/checks.c	2026-12-28 01:48:40.166434187 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/src/checks.c tree/src/checks.c
+--- base/src/checks.c	2026-12-28 05:52:08.155219080 +0000
 +++ tree/src/checks.c	2026-12-28 00:48:37.932778640 +0000
 @@ -53,14 +53,14 @@
  	char path[128];
@@ -351,8 +351,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/checks.c tree/src/ch
  	if (!is_there("ur0:data/libshacccg.suprx") && !is_there("ur0:data/external/libshacccg.suprx"))
  		fatal_error("libshacccg.suprx is not installed.\n\nInstall it with ShaRKBR33D and open the game again.");
  }
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/main.c tree/src/main.c
---- base/src/main.c	2026-12-28 01:48:40.166597457 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/src/main.c tree/src/main.c
+--- base/src/main.c	2026-12-28 05:52:08.155357758 +0000
 +++ tree/src/main.c	2026-12-28 00:29:36.099763510 +0000
 @@ -1,5 +1,6 @@
 -/* main.c -- FIFA Street 2 (Xbox) recompilation, PS Vita entry point
@@ -379,8 +379,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/main.c tree/src/main
  	xbox_kernel_bridge_init();
  	recomp_dispatch_init();
  	fprintf(stderr, "Entering the game\n");
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/without_native.c tree/src/without_native.c
---- base/src/without_native.c	2026-12-28 01:48:40.167085270 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/src/without_native.c tree/src/without_native.c
+--- base/src/without_native.c	2026-12-28 05:52:08.155856751 +0000
 +++ tree/src/without_native.c	2026-12-28 00:36:32.887753351 +0000
 @@ -4,3 +4,6 @@
  __attribute__((weak)) void fifs_box_draw(uint32_t indices, uint32_t count) { (void)indices; (void)count; }
@@ -393,8 +393,8 @@ Binary files base/tools/__pycache__/calls.cpython-313.pyc and tree/tools/__pycac
 Binary files base/tools/__pycache__/live.cpython-313.pyc and tree/tools/__pycache__/live.cpython-313.pyc differ
 Binary files base/tools/__pycache__/postgen.cpython-313.pyc and tree/tools/__pycache__/postgen.cpython-313.pyc differ
 Binary files base/tools/__pycache__/x87.cpython-313.pyc and tree/tools/__pycache__/x87.cpython-313.pyc differ
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/tools/clang-gen-cc.sh tree/tools/clang-gen-cc.sh
---- base/tools/clang-gen-cc.sh	2026-12-28 01:48:40.167137271 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/tools/clang-gen-cc.sh tree/tools/clang-gen-cc.sh
+--- base/tools/clang-gen-cc.sh	2026-12-28 05:52:08.155901399 +0000
 +++ tree/tools/clang-gen-cc.sh	2026-12-28 00:32:54.401546573 +0000
 @@ -38,7 +38,9 @@
  flags=(--target=armv7a-none-eabihf "--sysroot=$SDK/arm-vita-eabi" -isystem "$SDK/arm-vita-eabi/include"
@@ -407,8 +407,8 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/tools/clang-gen-cc.sh tr
  [[ "${DAH2_CLANG_LTO:-1}" == 1 ]] && flags+=(-flto=thin)
  if [[ "${DAH2_CLANG_PGO_GEN:-0}" == 1 ]]; then
    # the training build (DAH2_PGO=gen): counters for every region; LLVM's profile runtime for the Vita
-diff -ruN -x vgl -x input.c -x sound.c -x system.c base/tools/x87.py tree/tools/x87.py
---- base/tools/x87.py	2026-12-28 01:48:40.167236228 +0000
+diff -ruN -x vgl -x input.c -x native.c -x sound.c -x system.c base/tools/x87.py tree/tools/x87.py
+--- base/tools/x87.py	2026-12-28 05:52:08.156024548 +0000
 +++ tree/tools/x87.py	2026-12-28 01:44:22.883809155 +0000
 @@ -5,8 +5,11 @@
  # every line, and what every callee leaves on the stack, is worked out first. The top

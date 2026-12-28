@@ -10,10 +10,11 @@ W=$PWD/work/spyro/v V=$PWD/work/spyro/vita
 mkdir -p "$W"
 [ "$W/genp" -nt spyro/mmio_undo.py ] || { python3 -I spyro/mmio_undo.py work/spyro/gen "$W/genp"; rm -f "$W/genp/recomp_types.h"; touch "$W/genp"; }
 # Again when the functions the host replaces change (about 2 minutes)
-if [ ! -f "$W/gen-vita/.done" ] || [ -n "$(find spyro/vita/src "$V/tree/tools" "$W/genp" -newer "$W/gen-vita/.done" -print -quit)" ]; then
-  XBE=$PWD/game/spyro/default.xbe python3 "$V/tree/tools/postgen.py" "$W/genp" "$W/gen-vita" | tail -1
+if [ ! -f "$W/gen-vita/.done" ] || [ -n "$(find spyro/vita/src "$V/tree/pgo/floats.txt" "$V/tree/tools" "$W/genp" -newer "$W/gen-vita/.done" -print -quit)" ]; then
+  XBE=$PWD/game/spyro/default.xbe NATIVE=native python3 "$V/tree/tools/postgen.py" "$W/genp" "$W/gen-vita" | tail -1
   touch "$W/gen-vita/.done"
 fi
-cmake -S "$V/tree" -B "$V/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGEN_DIR="$W/gen-vita" -DVITAGL_LIB="$V/libvitaGL.a" -DGCOV=off > "$W/vita-cmake.log"
+cmake -S "$V/tree" -B "$V/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGEN_DIR="$W/gen-vita" -DVITAGL_LIB="$V/libvitaGL.a" -DGCOV=off \
+  -DNATIVE=native -DHOST_OPT=-O3 -DLTO=ON -DPGO="$V/tree/pgo/spyro.profdata" > "$W/vita-cmake.log"
 ninja -C "$V/build" > "$W/vita.log" 2>&1 || { grep -E 'error|undefined' "$W/vita.log"; exit 1; }
 ls -l "$V/build/spyroaht.vpk"
