@@ -17,9 +17,9 @@ fi
 # The bubble and the LiveArea from SteamGridDB (credits in livearea.py); without the network, our own drawing
 ART=$V/livearea
 python3 -I spyro/vita/livearea.py "$ART" "$ART/cache" && cp spyro/vita/art/template.xml "$ART/" || ART=$V/tree/art
+# Shaders already compiled, if there are any (before cmake, which looks for the pack; work/spyro/vita/shaders: copies of ux0:data/shader_cache/SPYA00001)
+[ ! -d "$V/shaders" ] || { python3 -I spyro/vita/shader_pack.py "$V/shaders" "$V/shaders.bin"; rm -f "$V/build/spyroaht.vpk"; }
 cmake -S "$V/tree" -B "$V/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGEN_DIR="$W/gen-vita" -DVITAGL_LIB="$V/libvitaGL.a" -DGCOV=off \
   -DNATIVE=native -DHOST_OPT=-O3 -DLTO=ON -DPGO="$V/tree/pgo/spyro.profdata" -DSHADERS="$V/shaders.bin" -DART="$ART" > "$W/vita-cmake.log"
-# Shaders already compiled, if there are any (work/spyro/vita/shaders: copies of ux0:data/shader_cache/SPYA00001)
-[ ! -d "$V/shaders" ] || { python3 -I spyro/vita/shader_pack.py "$V/shaders" "$V/shaders.bin"; rm -f "$V/build/spyroaht.vpk"; }
 ninja -C "$V/build" > "$W/vita.log" 2>&1 || { grep -E 'error|undefined' "$W/vita.log"; exit 1; }
 ls -l "$V/build/spyroaht.vpk"
