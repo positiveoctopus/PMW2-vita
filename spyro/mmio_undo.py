@@ -43,4 +43,8 @@ for p in sorted(src.iterdir()):
     text = text.replace('#include "mmio_access.h"\n', "")
     # Instructions with nothing to do but order: postgen.py wants them as comments
     text = re.sub(r'RECOMP_UNIMPL\("(wbinvd|cli|sti)", \w+\); /\* TODO: \w+ \*/', r"(void)0; /* \1 */", text)
+    # postgen.py reads a line up to its first comment: one inside a condition ("if ((_fa & 1u) /* fcompi */) goto ...") hid the
+    # jump after it, and registers came out wrong (Spyro fell through the ground)
+    if p.suffix == ".c":
+        text = re.sub(r"^(?![ \t]*(?:/?\*|//)).*/\*.*$", lambda m: re.sub(r" ?/\*[^*]*\*/(?=.*[^\s].*)(?!\s*(?:/\*|$))", "", m[0]), text, flags=re.M)
     (dst / p.name).write_text(text)

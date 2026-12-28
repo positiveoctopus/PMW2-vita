@@ -5,5 +5,5 @@ set -uo pipefail
 cd "$(dirname "$0")/../../.."
 mkdir -p work/spyro/run; R=$(mktemp -d "$PWD/work/spyro/run/pc.XXXX"); mkdir "$R/save"
 SPYRO_PAD="${2:-}" RECOMP_LANGUAGE=6 RECOMP_HEADLESS=1 RECOMP_PRESENT_DUMP="$R/fb" RECOMP_PRESENT_DUMP_EVERY="${EVERY:-60}" SDL_AUDIODRIVER=dummy \
-  xvfb-run -a -s "-screen 0 1280x1024x24" timeout "$1" work/spyro/v/build-pc/spyro-pc "${3:-game/spyro}" "$R/save" > "$R/log" 2>&1
+  xvfb-run -a -s "-screen 0 1280x1024x24" timeout "$1" work/spyro/v/${BIN:-build-pc}/spyro-pc "${3:-game/spyro}" "$R/save" > "$R/log" 2>&1
 echo "$R"

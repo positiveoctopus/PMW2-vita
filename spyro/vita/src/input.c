@@ -101,7 +101,7 @@ static void read_pad(Gamepad *p) {
 	p->analog[XB_BLACK] = touched[1];
 }
 
-// SPYRO_PAD=<frame>:<buttons>[:<frames>],...: a script for tests without hands, in reads of the pad (one a frame of the game).
+// SPYRO_PAD=<frame>:<buttons>[:<frames>[:<every>:<times>]],...: a script for tests without hands, in reads of the pad (one a frame of the game).
 // Buttons: a letter each (A B X Y, S start, u d l r the stick)
 static void script(Gamepad *p) {
 	static const char *text = (const char *)1;
@@ -111,8 +111,12 @@ static void script(Gamepad *p) {
 	reads++;
 	for (const char *s = text; s && *s; s = strchr(s, ',') ? strchr(s, ',') + 1 : NULL) {
 		char buttons[16] = "";
-		unsigned at = 0, hold = 4;
-		if (sscanf(s, "%u:%15[A-Za-z]:%u", &at, buttons, &hold) < 2 || reads < at || reads >= at + hold)
+		unsigned at = 0, hold = 4, every = 0, times = 1;
+		if (sscanf(s, "%u:%15[A-Za-z]:%u:%u:%u", &at, buttons, &hold, &every, &times) < 2 || reads < at)
+			continue;
+		if (every && (reads - at) / every < times)
+			at += (reads - at) / every * every;
+		if (reads >= at + hold)
 			continue;
 		for (const char *b = buttons; *b; b++)
 			switch (*b) {

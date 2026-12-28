@@ -103,17 +103,22 @@ prima scelta quando il renderer andava scritto da zero; resta l'alternativa se v
 | `spyro/vita/pc/build.sh`, `run.sh <secondi> [tasti]` | la stessa parte (controller e suono compresi) su Linux, con OpenGL |
 | `spyro/vita/vita3k.sh <secondi> [tasti]` | il VPK vero in Vita3K, con le foto dello schermo. Vuole il proprio `libshacccg.suprx` |
 
+- `X87_CHECK=1 spyro/vita/pc/build.sh` non basta per cercare errori del convertitore: serve anche `cmake -DCHECK=ON` (`pc/check.c`). Con
+  tutti e due il gioco segnala da solo registri e pila x87 sbagliati (`[CALL]`, `[STALE]`, `[X87]`, valori `BADxxxxx`).
 - `mmio_undo.py` riporta il C tradotto alla forma che `postgen.py` si aspetta (annulla `mmio_calls.py`).
 - `src/input.c` e `src/sound.c` sostituiscono le funzioni XPP e DirectSound del gioco (indirizzi della versione europea). Il gioco
   mescola da solo in cinque buffer da 8 KB. I filmati `.xmv` sono nascosti e quindi saltati.
 - Sulla console: file del disco in `ux0:data/spyroaht/`, registro in `boot.log`, impostazioni in `env.txt` (`NOME=valore`).
-- Prove senza mani: `SPYRO_PAD=900:S,1000:A,...` (lettura del pad:tasti[:durata]; `S` START, `u d l r` levetta).
+- Prove senza mani: `SPYRO_PAD=900:S,1000:A:4:100:74,8500:u:60` (lettura del pad:tasti[:durata[:ogni:volte]]; `S` START, `u d l r`
+  levetta). Questa sequenza arriva da sola al gioco vero e proprio, in circa tre minuti.
 - **Vita3K dice se funziona, non quanto va veloce**: non rispetta i tempi della console.
 - **Il VPK contiene il codice tradotto del gioco: solo per il proprietario, mai nel repository o in una release.**
 
 Correzioni trovate con queste prove, tutte in `vita.patch`: mappa delle ombre presa per lo schermo; tabella delle partizioni assente
 (il gioco tornava alla dashboard); 60 Hz non dichiarati (nessuna modalità video per la versione europea); 8 GB liberi letti come
-zero a 32 bit (niente salvataggi); percorso di `Filelist.bin` nel controllo iniziale.
+zero a 32 bit (niente salvataggi); percorso di `Filelist.bin` nel controllo iniziale; `pow` e `asin`/`acos` della libreria C, che il
+convertitore x87 non conosceva. In `mmio_undo.py`: i commenti dentro le condizioni nascondevano il salto all'ottimizzatore, e
+**Spyro attraversava il terreno**. Dopo la correzione cammina nel villaggio di Realm 1A senza segnalazioni della build di controllo.
 
 Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. Il 16:9 del gioco (`RECOMP_WIDESCREEN=1`) non trova una modalità
 video e si ferma all'avvio: per ora 4:3 al centro. In Vita3K la schermata dei diritti iniziale resta nera, su Linux si vede.

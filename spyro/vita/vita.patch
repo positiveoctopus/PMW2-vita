@@ -1,5 +1,5 @@
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/CMakeLists.txt tree/CMakeLists.txt
---- base/CMakeLists.txt	2026-12-28 01:03:11.605526826 +0000
+--- base/CMakeLists.txt	2026-12-28 01:48:40.155598432 +0000
 +++ tree/CMakeLists.txt	2026-12-28 00:29:14.132017659 +0000
 @@ -1,4 +1,4 @@
 -# FIFA Street (Xbox) for the PS Vita. Derived from DestroyAllHumans2-Vita's build (MIT).
@@ -43,7 +43,7 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/CMakeLists.txt tree/CMak
  	FILE ${ART}/icon0.png sce_sys/icon0.png
  	FILE ${ART}/bg.png sce_sys/livearea/contents/bg.png
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_bridge.c tree/ext/src/kernel/kernel_bridge.c
---- base/ext/src/kernel/kernel_bridge.c	2026-12-28 01:03:11.607499633 +0000
+--- base/ext/src/kernel/kernel_bridge.c	2026-12-28 01:48:40.163070435 +0000
 +++ tree/ext/src/kernel/kernel_bridge.c	2026-12-28 00:51:29.472322398 +0000
 @@ -4308,6 +4308,9 @@
          size.QuadPart = 0;
@@ -56,7 +56,7 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_br
          BRIDGE_MEM32(out_va +  4) = 0;
          BRIDGE_MEM32(out_va +  8) = (uint32_t)size.LowPart;  /* PartitionLength */
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_file.c tree/ext/src/kernel/kernel_file.c
---- base/ext/src/kernel/kernel_file.c	2026-12-28 01:03:11.608157217 +0000
+--- base/ext/src/kernel/kernel_file.c	2026-12-28 01:48:40.163497687 +0000
 +++ tree/ext/src/kernel/kernel_file.c	2026-12-28 01:01:44.921967983 +0000
 @@ -16,6 +16,7 @@
  
@@ -115,7 +115,7 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_fi
              IoStatusBlock->Information = sizeof(XBOX_FILE_FS_SIZE_INFORMATION);
              return STATUS_SUCCESS;
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_path.c tree/ext/src/kernel/kernel_path.c
---- base/ext/src/kernel/kernel_path.c	2026-12-28 01:03:11.608364357 +0000
+--- base/ext/src/kernel/kernel_path.c	2026-12-28 01:48:40.163676231 +0000
 +++ tree/ext/src/kernel/kernel_path.c	2026-12-28 00:56:59.611845975 +0000
 @@ -523,6 +523,75 @@
          xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH, "mkdir %s: %s", tmp, strerror(errno));
@@ -301,7 +301,7 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_pa
           * [FILE] status line can be paired with what was opened. */
          {
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_xbox.c tree/ext/src/kernel/kernel_xbox.c
---- base/ext/src/kernel/kernel_xbox.c	2026-12-28 01:03:11.608528736 +0000
+--- base/ext/src/kernel/kernel_xbox.c	2026-12-28 01:48:40.163900199 +0000
 +++ tree/ext/src/kernel/kernel_xbox.c	2026-12-28 00:56:35.699366156 +0000
 @@ -158,7 +158,9 @@
              const char *ws = getenv("RECOMP_WIDESCREEN");
@@ -315,7 +315,7 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_xb
              if (Type) *Type = 4; /* REG_DWORD */
              if (ResultLength) *ResultLength = sizeof(ULONG);
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/nv2a_pb_exec.c tree/ext/src/kernel/nv2a_pb_exec.c
---- base/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 01:03:11.609330677 +0000
+--- base/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 01:48:40.164593676 +0000
 +++ tree/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 00:43:03.249871973 +0000
 @@ -619,6 +619,10 @@
  
@@ -329,7 +329,7 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/nv2a_pb_e
          && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)
          return;
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/checks.c tree/src/checks.c
---- base/src/checks.c	2026-12-28 01:03:11.611204685 +0000
+--- base/src/checks.c	2026-12-28 01:48:40.166434187 +0000
 +++ tree/src/checks.c	2026-12-28 00:48:37.932778640 +0000
 @@ -53,14 +53,14 @@
  	char path[128];
@@ -352,7 +352,7 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/checks.c tree/src/ch
  		fatal_error("libshacccg.suprx is not installed.\n\nInstall it with ShaRKBR33D and open the game again.");
  }
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/main.c tree/src/main.c
---- base/src/main.c	2026-12-28 01:03:11.611308798 +0000
+--- base/src/main.c	2026-12-28 01:48:40.166597457 +0000
 +++ tree/src/main.c	2026-12-28 00:29:36.099763510 +0000
 @@ -1,5 +1,6 @@
 -/* main.c -- FIFA Street 2 (Xbox) recompilation, PS Vita entry point
@@ -380,7 +380,7 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/main.c tree/src/main
  	recomp_dispatch_init();
  	fprintf(stderr, "Entering the game\n");
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/without_native.c tree/src/without_native.c
---- base/src/without_native.c	2026-12-28 01:03:11.611861498 +0000
+--- base/src/without_native.c	2026-12-28 01:48:40.167085270 +0000
 +++ tree/src/without_native.c	2026-12-28 00:36:32.887753351 +0000
 @@ -4,3 +4,6 @@
  __attribute__((weak)) void fifs_box_draw(uint32_t indices, uint32_t count) { (void)indices; (void)count; }
@@ -389,8 +389,12 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/without_native.c tre
 +// The same for d3d.c
 +__attribute__((weak)) int d3d_index_ref, d3d_const_merge;
 +__attribute__((weak)) void fifs_hang_state(void) { }
+Binary files base/tools/__pycache__/calls.cpython-313.pyc and tree/tools/__pycache__/calls.cpython-313.pyc differ
+Binary files base/tools/__pycache__/live.cpython-313.pyc and tree/tools/__pycache__/live.cpython-313.pyc differ
+Binary files base/tools/__pycache__/postgen.cpython-313.pyc and tree/tools/__pycache__/postgen.cpython-313.pyc differ
+Binary files base/tools/__pycache__/x87.cpython-313.pyc and tree/tools/__pycache__/x87.cpython-313.pyc differ
 diff -ruN -x vgl -x input.c -x sound.c -x system.c base/tools/clang-gen-cc.sh tree/tools/clang-gen-cc.sh
---- base/tools/clang-gen-cc.sh	2026-12-28 01:03:11.611908291 +0000
+--- base/tools/clang-gen-cc.sh	2026-12-28 01:48:40.167137271 +0000
 +++ tree/tools/clang-gen-cc.sh	2026-12-28 00:32:54.401546573 +0000
 @@ -38,7 +38,9 @@
  flags=(--target=armv7a-none-eabihf "--sysroot=$SDK/arm-vita-eabi" -isystem "$SDK/arm-vita-eabi/include"
@@ -403,3 +407,52 @@ diff -ruN -x vgl -x input.c -x sound.c -x system.c base/tools/clang-gen-cc.sh tr
  [[ "${DAH2_CLANG_LTO:-1}" == 1 ]] && flags+=(-flto=thin)
  if [[ "${DAH2_CLANG_PGO_GEN:-0}" == 1 ]]; then
    # the training build (DAH2_PGO=gen): counters for every region; LLVM's profile runtime for the Vita
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/tools/x87.py tree/tools/x87.py
+--- base/tools/x87.py	2026-12-28 01:48:40.167236228 +0000
++++ tree/tools/x87.py	2026-12-28 01:44:22.883809155 +0000
+@@ -5,8 +5,11 @@
+ # every line, and what every callee leaves on the stack, is worked out first. The top
+ # itself is still kept up to date, so a function that hands over a value it does not
+ # know about (a virtual call's result) needs nothing special.
++import os
+ import re
+ 
++CHECK = os.environ.get('X87_CHECK') == '1'
++
+ BAIL = re.compile(r'recomp_(?:setjmp_slot|guest_longjmp|fnsave|frstor|fninit|fnstenv|fldenv|fxsave|fxrstor)|fp_push\((?:isfinite|_c)\b')
+ TOKEN = re.compile(
+ 	r'(?P<label>^loc_[0-9A-F]{8}: ;)|(?P<goto>\bgoto (?P<to>loc_[0-9A-F]{8});)'
+@@ -22,10 +25,20 @@
+ # game has it somewhere else, and with another's address its callers read an old value of the stack
+ FRAME, SWAP = re.compile(r'esp = esp \+ 0xFFFFFD30u;'), re.compile(r'/\* fxch st\(1\) \*/')
+ 
++ONE = re.compile(r'esp = esp - 0xC;\n(?:.*_fa.*\n)*\s*MEMD\(esp\) = fp_top\(\); /\* fst \*/')
++TWO = re.compile(r'/\* fxch st\(1\) \*/\n\s*MEMD\(esp\) = fp_top\(\); fp_pop\(\); /\* fstp \*/\n\s*MEMD\(esp \+ 8\) = fp_top\(\); /\* fst \*/')
++
+ def table_calls(functions):
+ 	found = {n: 1 for n, t in functions.items() if FRAME.search(t) and SWAP.search(t)}
+ 	if len(found) != 1:
+ 		print('x87.py: __ctrandisp2 should be one function, found', sorted(found) or 'none')
++	# spyro: the older ones of the C library, without a table: a wrapper keeps its arguments on the stack too, and the function
++	# itself saves and restores the x87. pow: two values in, one out; the others: one in, one out
++	for n, t in functions.items():
++		if ONE.search(t) and t.count('RECOMP_ABI_CALL(') == 2 and 'goto' not in t:
++			found[n] = 0
++		elif TWO.search(t) and t.count('RECOMP_ABI_CALL(') == 1:
++			found[n] = 1
+ 	return found
+ 
+ class Conflict(Exception):
+@@ -79,9 +92,11 @@
+ 		return f'F_{"m" if k < 0 else ""}{abs(k)}'
+ 
+ 	def store(self, d):
++		# (X87_CHECK=1, for a CHECK build: the depth at every call and return. Not always: calls.py knows a return by its text)
++		check = '' if isinstance(d, tuple) or not CHECK else f'RECOMP_X87_CHECK({d}); '
+ 		d = d[1] if isinstance(d, tuple) else d
+ 		# Known only after a first walk
+-		return ''.join(f'g_fp_stack[(_ft + {k}) & 7] = F_{"m" if k < 0 else ""}{abs(k)}; ' for k in sorted(self.all_written) if k >= d)
++		return check + ''.join(f'g_fp_stack[(_ft + {k}) & 7] = F_{"m" if k < 0 else ""}{abs(k)}; ' for k in sorted(self.all_written) if k >= d)
+ 
+ 	def load(self, d):
+ 		known = not isinstance(d, tuple)
