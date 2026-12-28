@@ -14,8 +14,8 @@ The runtime can now also host other Windows games: `runtime/common/game.h` holds
 `tools/port/` has `scan.py` (is a game suitable?), `new_game.py` (make `games/<id>/`) and `build.py <id> linux|vita`.
 Checked 2026-12-27: PMW2's translation is unchanged, and 23 frames of its Linux build (300..6900) are pixel-identical
 to the build before that change; our D3D8 and D3D9 test programs run on Linux and package for the Vita.
-Spyro (Europe) runs on Linux through title, menu and new game into the first cutscene (stops on a data file we lack); the Vita side will build on
-fifa-street-2-xbox-vita (see `spyro/README.md`). None of this has run on a console.
+Spyro (Europe): the Vita VPK (`spyro/vita/`, on the runtime of fifa-street-2-xbox-vita) runs in Vita3K through title, menu, save and the
+first level's cutscene; the same code runs on Linux with OpenGL (`spyro/vita/pc/`). Commands in `spyro/README.md`. None of this has run on a console.
 
 ## Rules agreed with the owner
 - The repo never contains game code or data. `work/` and `game/` are gitignored. Built VPKs are sent to the owner

@@ -1,0 +1,405 @@
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/CMakeLists.txt tree/CMakeLists.txt
+--- base/CMakeLists.txt	2026-12-28 01:03:11.605526826 +0000
++++ tree/CMakeLists.txt	2026-12-28 00:29:14.132017659 +0000
+@@ -1,4 +1,4 @@
+-# FIFA Street (Xbox) for the PS Vita. Derived from DestroyAllHumans2-Vita's build (MIT).
++# Spyro: A Hero's Tail (Xbox) for the PS Vita. From the FIFA Street 2 port's build (GPL-3.0), derived from DestroyAllHumans2-Vita's build (MIT).
+ cmake_minimum_required(VERSION 3.20)
+ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+ 	set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain file")
+@@ -6,7 +6,7 @@
+ project(spyroaht_vita C)
+ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
+ 
+-set(VITA_APP_NAME "FIFA Street 2")
++set(VITA_APP_NAME "Spyro: A Hero's Tail")
+ set(VITA_TITLEID "SPYA00001")
+ set(VITA_VERSION "01.00")
+ # Extended memory mode, as the reference port
+@@ -25,14 +25,14 @@
+ file(GLOB GENERATED ${GEN_DIR}/recomp_*.c)
+ add_library(game OBJECT ${GENERATED})
+ target_include_directories(game PRIVATE ${GEN_DIR} ${INCLUDES})
+-# The game's own code finds its memory with a mask (dah2_recomp_types.h). From 0x282070 on it is the Xbox libraries, which
++# The game's own code finds its memory with a mask (dah2_recomp_types.h). From 0x283430 on it is the Xbox libraries, which
+ # also use the chips' registers: those keep the table
+ option(ONE_BLOCK "" ON)
+ if(ONE_BLOCK)
+ 	target_compile_definitions(game PRIVATE RECOMP_ONE_BLOCK)
+ endif()
+ set(LIBRARIES ${GENERATED})
+-set(TABLE "59|6[0-9]" CACHE STRING "")
++set(TABLE "5[0-9]" CACHE STRING "")
+ list(FILTER LIBRARIES INCLUDE REGEX "/recomp_00(${TABLE})\\.c$")
+ set_source_files_properties(${LIBRARIES} PROPERTIES COMPILE_DEFINITIONS RECOMP_BIAS_TABLE)
+ # LTO=ON: the translated code is optimised as a whole, then linked like any other object.
+@@ -162,7 +162,7 @@
+ 	-Wl,--end-group)
+ vita_create_self(eboot.bin spyroaht UNSAFE)
+ # The bubble and the LiveArea (tools/livearea.py makes them from the user's own disc)
+-set(ART ${CMAKE_CURRENT_SOURCE_DIR}/../profile/vita)
++set(ART ${CMAKE_CURRENT_SOURCE_DIR}/art CACHE PATH "")
+ vita_create_vpk(spyroaht.vpk ${VITA_TITLEID} eboot.bin VERSION ${VITA_VERSION} NAME ${VITA_APP_NAME}
+ 	FILE ${ART}/icon0.png sce_sys/icon0.png
+ 	FILE ${ART}/bg.png sce_sys/livearea/contents/bg.png
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_bridge.c tree/ext/src/kernel/kernel_bridge.c
+--- base/ext/src/kernel/kernel_bridge.c	2026-12-28 01:03:11.607499633 +0000
++++ tree/ext/src/kernel/kernel_bridge.c	2026-12-28 00:51:29.472322398 +0000
+@@ -4308,6 +4308,9 @@
+         size.QuadPart = 0;
+         if (h && h != INVALID_HANDLE_VALUE)
+             GetFileSizeEx(h, &size);
++        // spyro: a cache partition as the table has it, its image is only as long as what was written (kernel_path.c)
++        if (size.QuadPart < 0x177000ll * 512)
++            size.QuadPart = 0x177000ll * 512;
+         BRIDGE_MEM32(out_va +  0) = 0;                       /* StartingOffset */
+         BRIDGE_MEM32(out_va +  4) = 0;
+         BRIDGE_MEM32(out_va +  8) = (uint32_t)size.LowPart;  /* PartitionLength */
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_file.c tree/ext/src/kernel/kernel_file.c
+--- base/ext/src/kernel/kernel_file.c	2026-12-28 01:03:11.608157217 +0000
++++ tree/ext/src/kernel/kernel_file.c	2026-12-28 01:01:44.921967983 +0000
+@@ -16,6 +16,7 @@
+ 
+ #define _GNU_SOURCE   /* FNM_CASEFOLD */
+ #include "kernel.h"
++#include <stdlib.h>
+ #include <string.h>
+ #include <ctype.h>
+ #include <stdio.h>
+@@ -26,6 +27,9 @@
+ #include <errno.h>
+ #include <sys/stat.h>
+ #include <sys/statvfs.h>
++#if defined(__vita__)
++#include <psp2/io/devctl.h>
++#endif
+ #include <dirent.h>
+ #include <fnmatch.h>
+ #include <pthread.h>
+@@ -1023,11 +1027,11 @@
+         return STATUS_INVALID_PARAMETER;
+ 
+     const char* xbox_path = get_xbox_path(ObjectAttributes);
+-    {   // fifastreet: at every goal the title looks, six times each, for the camera scripts of its developers (script_celebrate_01.txt
+-        // and the like), which the disc does not bring. Each time it was a search in the card, in the middle of the match
+-        const char *in = xbox_path ? strstr(xbox_path, "\\script_") : NULL;
+-        const size_t n = in ? strlen(in) : 0;
+-        if (n > 4 && strcmp(in + n - 4, ".txt") == 0) {
++    {   // spyro: RECOMP_HIDE_FILES=<end of a name>: files that are "not there" (the films: the title goes on without them)
++        static const char *hide = (const char *)1;
++        if (hide == (const char *)1) hide = getenv("RECOMP_HIDE_FILES");
++        const size_t n = xbox_path ? strlen(xbox_path) : 0, h = hide ? strlen(hide) : 0;
++        if (h && n >= h && !strcasecmp(xbox_path + n - h, hide)) {
+             errno = ENOENT;
+             if (IoStatusBlock) {
+                 IoStatusBlock->Status = STATUS_OBJECT_NAME_NOT_FOUND;
+@@ -1381,6 +1385,20 @@
+                 info->TotalAllocationUnits.QuadPart = 1048576;
+                 info->AvailableAllocationUnits.QuadPart = 524288;
+             }
++#if defined(__vita__)
++            // spyro: the card's own figures, as a disk of the console and under 2 GB free: the game counts the bytes in 32
++            // bits, and the 8 GB above were none
++            {
++                const ULONGLONG cs = XBOX_BYTES_PER_SECTOR * XBOX_SECTORS_PER_CLUSTER, most = 0x7FFFFFFFu / cs;
++                struct { uint64_t max, free; uint32_t cluster; void *unknown; } card = { 0 };
++                const int r = sceIoDevctl("ux0:", 0x3001, NULL, 0, &card, sizeof(card));
++                static int shown;
++                if (!shown++)
++                    fprintf(stderr, "[SAVE] ux0: %08X, %u MB free\n", (unsigned)r, (unsigned)(card.free >> 20));
++                info->TotalAllocationUnits.QuadPart = 0x00465400ull * 512 / cs;
++                info->AvailableAllocationUnits.QuadPart = r < 0 || card.free / cs > most ? most : card.free / cs;
++            }
++#endif
+             IoStatusBlock->Status = STATUS_SUCCESS;
+             IoStatusBlock->Information = sizeof(XBOX_FILE_FS_SIZE_INFORMATION);
+             return STATUS_SUCCESS;
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_path.c tree/ext/src/kernel/kernel_path.c
+--- base/ext/src/kernel/kernel_path.c	2026-12-28 01:03:11.608364357 +0000
++++ tree/ext/src/kernel/kernel_path.c	2026-12-28 00:56:59.611845975 +0000
+@@ -523,6 +523,75 @@
+         xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH, "mkdir %s: %s", tmp, strerror(errno));
+ }
+ 
++// spyro: from the newer xboxrecomp, whose POSIX side has the raw disk too: XAPI reads the partition table from it
++// at boot to find Z:, and the title goes back to the dashboard without
++#define XBOX_PART_TABLE_OFFSET 0x800
++#define XBOX_PART_IN_USE       0x80000000u
++
++static void put_le32(unsigned char *p, uint32_t v)
++{
++    p[0] = (unsigned char)v;         p[1] = (unsigned char)(v >> 8);
++    p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24);
++}
++
++/* The 512-byte sector Partition0 carries at XBOX_PART_TABLE_OFFSET. */
++static void xbox_build_partition_table(unsigned char sector[512])
++{
++    /* name[16], flags, lba_start, lba_size, reserved -- 32 bytes each */
++    static const struct { const char *name; uint32_t start, size; } parts[] = {
++        { "XBOX_PART_X",  0x00000400, 0x00177000 },  /* X: cache      */
++        { "XBOX_PART_Y",  0x00177400, 0x00177000 },  /* Y: cache      */
++        { "XBOX_PART_Z",  0x002EE400, 0x00177000 },  /* Z: cache      */
++        { "XBOX_PART_C",  0x00465400, 0x000FA000 },  /* C: system     */
++        { "XBOX_PART_E",  0x0055F400, 0x00465400 },  /* E: game/save  */
++    };
++    size_t i;
++
++    memset(sector, 0, 512);
++    memcpy(sector, "****PARTINFO****", 16);
++    for (i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
++        unsigned char *e = sector + 48 + i * 32;   /* 16 magic + 32 reserved */
++        size_t n = strlen(parts[i].name);
++        memset(e, ' ', 16);
++        memcpy(e, parts[i].name, n < 16 ? n : 16);
++        put_le32(e + 16, XBOX_PART_IN_USE);
++        put_le32(e + 20, parts[i].start);
++        put_le32(e + 24, parts[i].size);
++        put_le32(e + 28, 0);
++    }
++}
++
++/*
++ * A partition device, as opposed to a path on one.
++ *
++ * Matches "\Device\Harddisk0\PartitionN" with nothing below it, which is how
++ * a device is opened, and returns the digit N ('0'-'9'); 0 otherwise. Anything
++ * with a path under it -- Partition1\TDATA and the like -- is an ordinary
++ * filesystem access and falls through to the rules table, which puts it in a
++ * directory.
++ *
++ * Partition0 is the whole disk and carries the partition table. The rest
++ * start empty, which is what an unformatted partition looks like, so a title
++ * that wants a filesystem there formats one.
++ */
++static int xbox_partition_device_digit(const char *xbox_path)
++{
++    static const char *prefix = "\\Device\\Harddisk0\\Partition";
++    int len = match_prefix(xbox_path, prefix);
++    int digit;
++    const char *rest;
++
++    if (!len)
++        return 0;
++    digit = xbox_path[len];
++    if (digit < '0' || digit > '9')
++        return 0;
++
++    rest = xbox_path + len + 1;
++    // spyro: with a separator after it, it is the root folder of the file system there: the rules' business
++    return *rest == '\0' ? digit : 0;
++}
++
+ void xbox_path_init(const char* game_dir, const char* save_dir)
+ {
+     if (game_dir) {
+@@ -552,6 +621,26 @@
+     strip_trailing_slash(s_game_dir);
+     strip_trailing_slash(s_save_dir);
+ 
++    // spyro: the disk. The cache partitions start empty and stay as small as what is written to them: a memory card
++    // has no holes in its files, and 750 MB each would be real
++    mkdir_p(s_save_dir);
++    for (int part = 0; part <= 5; part++) {
++        char path[MAX_PATH];
++        unsigned char start[XBOX_PART_TABLE_OFFSET + 512] = { 0 };
++        snprintf(path, sizeof(path), "%s/Partition%d.img", s_save_dir, part);
++        FILE *f = fopen(path, part ? "ab" : "wb");
++        if (!f) {
++            xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH, "%s: %s", path, strerror(errno));
++            continue;
++        }
++        if (!part) {
++            xbox_build_partition_table(start + XBOX_PART_TABLE_OFFSET);
++            if (fwrite(start, sizeof(start), 1, f) != 1)
++                xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH, "%s: partition table not written", path);
++        }
++        fclose(f);
++    }
++
+     s_initialized = TRUE;
+     xbox_log(XBOX_LOG_INFO, XBOX_LOG_PATH, "Path init: game=%s, save=%s",
+              s_game_dir, s_save_dir);
+@@ -576,6 +665,15 @@
+             return xbox_translate_path(linked, host_path_buf, buf_size);
+     }
+ 
++    {
++        int digit = xbox_partition_device_digit(xbox_path);
++        if (digit) {
++            snprintf(host_path_buf, buf_size, "%s/Partition%c.img", s_save_dir, digit);
++            fprintf(stderr, "  [PATH] %s -> partition image\n", xbox_path);
++            return TRUE;
++        }
++    }
++
+     for (int i = 0; i < PATH_RULE_COUNT; i++) {
+         skip = match_prefix(xbox_path, s_rules[i].prefix);
+         if (skip) {
+@@ -624,9 +722,19 @@
+          * freely (DAH2 asks for blocks\audio\E\common while the disc stores
+          * "e"). If the exact path does not exist, resolve each component
+          * case-insensitively against what is really on disk. */
+-#if !defined(__vita__)      // fifastreet: the Vita's cards do not mind the case, and going through the whole folder for a file
++        // fifastreet: the Vita's cards do not mind the case, and going through the whole folder for a file
+         // that is not there took 10 ms: the title asks for the same one eight times in a row at a kick-off
+-        if (access(host_path_buf, F_OK) != 0) {
++        // spyro: RECOMP_FIX_CASE=1 for Vita3K on Linux, whose folders do mind
++        static int fix_case = -1;
++        if (fix_case < 0) {
++            const char *e = getenv("RECOMP_FIX_CASE");
++#if defined(__vita__)
++            fix_case = e && e[0] == '1';
++#else
++            fix_case = !(e && e[0] == '0');
++#endif
++        }
++        if (fix_case && access(host_path_buf, F_OK) != 0) {
+             char fixed[MAX_PATH * 2], *save = NULL, *tok;
+             char work[MAX_PATH * 2];
+             size_t blen = strlen(base_dir);
+@@ -654,41 +762,6 @@
+                 snprintf(host_path_buf, buf_size, "%s", fixed);
+             }
+         }
+-#endif
+-        {   // spyroaht: with other texts than the English ones the title asks for films of that language (eabigspp.vp6) and waits
+-            // for them for ever. The disc has one of each, the same for all: eabigp.vp6
+-            static const char *const films[] = { "advdef", "advoff", "control", "eabig", "gb", "intro", "juggle", "wk" };
+-            char *film = strstr(host_path_buf, "/movies/");
+-            if (film && strstr(film, ".vp6"))
+-                for (unsigned k = 0; k < sizeof films / sizeof *films; k++)
+-                    if (!strncasecmp(film + 8, films[k], strlen(films[k])))
+-                        snprintf(film + 8, buf_size - (size_t)(film + 8 - host_path_buf), "%sp.vp6", films[k]);
+-        }
+-        {   // spyroaht: FIFS_VENUE_FILE=<stadium>: only the file, the title still thinks it is in its own. FIFS_VENUE (system.c) is the good one
+-            const char *venue = getenv("FIFS_VENUE_FILE");
+-            char *in = strstr(host_path_buf, "stadium/"), *at = venue ? in : NULL;
+-            const char *ext = at ? strrchr(at, '.') : NULL;
+-            char other[16];
+-            if (ext) {      // venue.txt, if there: another one for the next match, without closing the game
+-                FILE *f = fopen("ux0:data/spyroaht/venue.txt", "r");
+-                if (f) {
+-                    if (fscanf(f, "%15[A-Za-z]", other) == 1) venue = other;
+-                    fclose(f);
+-                }
+-            }
+-            if (ext) {
+-                char end[8];
+-                snprintf(end, sizeof(end), "%s", ext);
+-                snprintf(at + 8, buf_size - (size_t)(at + 8 - host_path_buf), "%s%s", venue, end);
+-            }
+-            if (in && nv2a_hd_warm) {      // its HD pictures, while the loading screen is up
+-                char name[16];
+-                if (sscanf(in + 8, "%15[A-Za-z].big", name) == 1 && strstr(in, ".big")) {
+-                    for (char *c = name; *c; c++) *c |= 0x20;      // (NewYork; hd.lst has them in lower case)
+-                    if (strcmp(name, "capitch")) nv2a_hd_warm(name);      // (the pitch editor's own: not in hd.lst, it would empty the stadium's list)
+-                }
+-            }
+-        }
+         /* dah2: record + print like the Win32 backend does, so the bridge's
+          * [FILE] status line can be paired with what was opened. */
+         {
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/kernel_xbox.c tree/ext/src/kernel/kernel_xbox.c
+--- base/ext/src/kernel/kernel_xbox.c	2026-12-28 01:03:11.608528736 +0000
++++ tree/ext/src/kernel/kernel_xbox.c	2026-12-28 00:56:35.699366156 +0000
+@@ -158,7 +158,9 @@
+             const char *ws = getenv("RECOMP_WIDESCREEN");
+             const char *vf = getenv("RECOMP_VIDEO_FLAGS");   /* (139) the whole value, hex: 00010000 wide,
+                                                               * 00020000 720p, 00040000 1080i, 00080000 480p */
+-            *(PULONG)Value = (ws && ws[0] == '0') ? 0u : 0x00010000u;
++            // spyro: 60 Hz allowed, or the European game asks for a 50 Hz mode, which this NTSC set does not have, and
++            // gets no D3D device. 4:3: with 00010000 it finds no mode either
++            *(PULONG)Value = (ws && ws[0] == '1') ? 0x00410000u : 0x00400000u;
+             if (vf && vf[0]) *(PULONG)Value = (ULONG)strtoul(vf, NULL, 16);
+             if (Type) *Type = 4; /* REG_DWORD */
+             if (ResultLength) *ResultLength = sizeof(ULONG);
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/ext/src/kernel/nv2a_pb_exec.c tree/ext/src/kernel/nv2a_pb_exec.c
+--- base/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 01:03:11.609330677 +0000
++++ tree/ext/src/kernel/nv2a_pb_exec.c	2026-12-28 00:43:03.249871973 +0000
+@@ -619,6 +619,10 @@
+ 
+ static void note_drawn(void)
+ {
++    // spyro: the shadow map (1024x1024, 16-bit, cleared as a linear surface and drawn as a swizzled one) is larger
++    // than the frame, and never the screen
++    if (((s_gpu.format >> 8) & 0xF) == 2 || s_gpu.clip_w > 720)
++        return;
+     if (!s_gpu.drawn_stale && s_gpu.drawn_offset
+         && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)
+         return;
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/checks.c tree/src/checks.c
+--- base/src/checks.c	2026-12-28 01:03:11.611204685 +0000
++++ tree/src/checks.c	2026-12-28 00:48:37.932778640 +0000
+@@ -53,14 +53,14 @@
+ 	char path[128];
+ 	uint32_t stamp = 0;
+ 	if (!xbe)
+-		fatal_error("default.xbe is missing.\n\nCopy the files of your own FIFA Street 2 disc (Xbox, Europe) to %s/", dir);
++		fatal_error("default.xbe is missing.\n\nCopy the files of your own Spyro: A Hero's Tail disc (Xbox, Europe) to %s/", dir);
+ 	if (size >= 0x118)
+ 		memcpy(&stamp, (const uint8_t *)xbe + 0x114, sizeof(stamp));	// the image's date
+-	if (size != 3293184 || stamp != 1136948853)
+-		fatal_error("This default.xbe is not the one of FIFA Street 2 for Xbox, European version.\n\nOther regions do not work with this port.");
+-	snprintf(path, sizeof(path), "%s/data/stadium", dir);
++	if (size != 4358144 || stamp != 1096042847)
++		fatal_error("This default.xbe is not the one of Spyro: A Hero's Tail for Xbox, European version.\n\nOther regions do not work with this port.");
++	snprintf(path, sizeof(path), "%s/Spyro/Binary/_bin_xb/BuildData/Filelist.bin", dir);
+ 	if (!is_there(path))
+-		fatal_error("The game's data folder is missing.\n\nCopy the whole \"data\" folder of your disc to %s/", dir);
++		fatal_error("Spyro/Binary/_bin_xb/BuildData/Filelist.bin is missing.\n\nCopy all the files of your disc to %s/", dir);
+ 	if (!is_there("ur0:data/libshacccg.suprx") && !is_there("ur0:data/external/libshacccg.suprx"))
+ 		fatal_error("libshacccg.suprx is not installed.\n\nInstall it with ShaRKBR33D and open the game again.");
+ }
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/main.c tree/src/main.c
+--- base/src/main.c	2026-12-28 01:03:11.611308798 +0000
++++ tree/src/main.c	2026-12-28 00:29:36.099763510 +0000
+@@ -1,5 +1,6 @@
+-/* main.c -- FIFA Street 2 (Xbox) recompilation, PS Vita entry point
++/* main.c -- Spyro: A Hero's Tail (Xbox) recompilation, PS Vita entry point
+  *
++ * From the FIFA Street 2 port (vitarchy/fifa-street-2-xbox-vita, GPL-3.0).
+  * Boot order and thread set-up follow vita_main.c of DestroyAllHumans2-Vita (MIT).
+  */
+ 
+@@ -155,6 +156,7 @@
+ 	setenv("RECOMP_VBLANK", "1", 0);
+ 	setenv("RECOMP_HEAP_RECLAIM", "1", 0);
+ 	setenv("RECOMP_GPU", "1", 0);
++	setenv("RECOMP_HIDE_FILES", ".xmv", 0);	// the films ask for sound streams, which are not there yet
+ 
+ 	scePowerSetArmClockFrequency(444);
+ 	scePowerSetBusClockFrequency(222);
+@@ -175,7 +177,7 @@
+ 		fatal_error("Not enough memory to start.\n\nClose other applications and plugins and try again.");
+ 	g_xbox_mem_offset = xbox_GetMemoryOffset();
+ 	xbox_kernel_init();
+-	xbox_path_init(GAME_DIR, NULL);
++	xbox_path_init(GAME_DIR, GAME_DIR "/save");
+ 	xbox_kernel_bridge_init();
+ 	recomp_dispatch_init();
+ 	fprintf(stderr, "Entering the game\n");
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/src/without_native.c tree/src/without_native.c
+--- base/src/without_native.c	2026-12-28 01:03:11.611861498 +0000
++++ tree/src/without_native.c	2026-12-28 00:36:32.887753351 +0000
+@@ -4,3 +4,6 @@
+ __attribute__((weak)) void fifs_box_draw(uint32_t indices, uint32_t count) { (void)indices; (void)count; }
+ __attribute__((weak)) int g_fifs_ahead, g_fifs_cull, g_fifs_skin;
+ __attribute__((weak)) uint32_t g_fifs_pieces, g_fifs_pieces_out, g_fifs_skin_wait_us, g_fifs_skin_game_us, g_fifs_skin_jobs, g_fifs_skin_wrong, skin_spins;
++// The same for d3d.c
++__attribute__((weak)) int d3d_index_ref, d3d_const_merge;
++__attribute__((weak)) void fifs_hang_state(void) { }
+diff -ruN -x vgl -x input.c -x sound.c -x system.c base/tools/clang-gen-cc.sh tree/tools/clang-gen-cc.sh
+--- base/tools/clang-gen-cc.sh	2026-12-28 01:03:11.611908291 +0000
++++ tree/tools/clang-gen-cc.sh	2026-12-28 00:32:54.401546573 +0000
+@@ -38,7 +38,9 @@
+ flags=(--target=armv7a-none-eabihf "--sysroot=$SDK/arm-vita-eabi" -isystem "$SDK/arm-vita-eabi/include"
+        -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -mthumb -fno-pic -munaligned-access
+        -fshort-enums -D__vita__=1 -ffixed-r9 -fsigned-char -fno-strict-aliasing -fno-math-errno
+-       -fwrapv -fwrapv-pointer -meabi gnu -std=gnu11 -w -O2)
++       -fwrapv -meabi gnu -std=gnu11 -w -O2)
++# -fwrapv alone does the same for pointers before clang 20, which has no such option
++"$CL" -fwrapv-pointer -fsyntax-only -x c /dev/null 2> /dev/null && flags+=(-fwrapv-pointer)
+ [[ "${DAH2_CLANG_LTO:-1}" == 1 ]] && flags+=(-flto=thin)
+ if [[ "${DAH2_CLANG_PGO_GEN:-0}" == 1 ]]; then
+   # the training build (DAH2_PGO=gen): counters for every region; LLVM's profile runtime for the Vita

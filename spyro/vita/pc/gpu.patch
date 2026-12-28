@@ -1,0 +1,13 @@
+--- a/gpu/nv2a_pb_exec.c
++++ b/gpu/nv2a_pb_exec.c
+@@ -610,6 +610,10 @@
+ 
+ static void note_drawn(void)
+ {
++    // spyro: the shadow map (1024x1024, 16-bit, cleared as a linear surface and drawn as a swizzled one) is larger
++    // than the frame, and never the screen
++    if (((s_gpu.format >> 8) & 0xF) == 2 || s_gpu.clip_w > 720)
++        return;
+     if (!s_gpu.drawn_stale && s_gpu.drawn_offset
+         && s_gpu.clip_w * s_gpu.clip_h < s_gpu.drawn_w * s_gpu.drawn_h)
+         return;

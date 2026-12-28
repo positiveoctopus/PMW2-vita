@@ -1,6 +1,7 @@
-# Spyro: A Hero's Tail (Xbox) su PS Vita: inizio del port
+# Spyro: A Hero's Tail (Xbox) su PS Vita: port in corso
 
-Stato: **gira su Linux fino al filmato del primo livello**. Non esiste ancora un VPK: sulla Vita non è mai stato provato.
+Stato: **il primo VPK funziona in Vita3K** (titolo, menu, salvataggio, caricamento, filmato di Realm 1A). Su una **Vita vera non è
+ancora stato provato**: compatibilità, velocità e stabilità sulla console sono sconosciute.
 
 ## Perché questo gioco
 - Esiste già un port PC per ricompilazione statica della versione Xbox:
@@ -56,8 +57,7 @@ che intercettando errori di pagina.
 - **Spyro si avvia su Linux** con la finestra di memoria compatta: crea i salvataggi, inizializza USB, Direct3D e DirectSound,
   pulisce lo schermo, avvia il secondo thread ed entra nel ciclo principale. Titolo, menu, nuova partita, salvataggio e
   filmato iniziale di Realm 1A funzionano, in italiano (`RECOMP_LANGUAGE=6`). I filmati `.xmv` assenti vengono saltati.
-- Il filmato si blocca in `sub_001C2F20` (circa al fotogramma 2700) perché `bossred.edb` non era tra i dati ricevuti, e
-  letto come zeri: serve il terzo invio (`ritaglia_spyro3.ps1`). Il filmato non si salta con START, A o B.
+- Il filmato finisce e si arriva alla partita (terzo invio dei dati, `ritaglia_spyro3.ps1`, già unito).
 - Ogni `.edb` ha una seconda parte dopo la misura dichiarata dall'indice, fino al file seguente (`ritaglia_spyro2.ps1`).
 - **Memoria**: se la mappa delle ombre (2 MB, 1024×1024) non trova posto, il gioco spegne il test di profondità e il cielo
   copre i personaggi. Per questo nella finestra compatta la zona del runtime sta subito sopra l'immagine
@@ -69,7 +69,7 @@ che intercettando errori di pagina.
 - Il disegnatore software fa ~1,5 fotogrammi al secondo: `RECOMP_DRAW_EVERY=30` ne disegna uno ogni 30 (`RECOMP_DRAW_RUN=3`: tre di fila) e fa correre il resto
   (senza disegno il titolo va a ~29 e il ciclo principale aspetta il tempo). `RECOMP_FB_DUMP=<prefisso>` scrive le immagini.
 - `tests/xbox/run.sh` (circa 10 secondi): il nostro programma Xbox gira a 64 e 32 bit con i risultati attesi.
-- **Non verificato**: gioco vero e proprio (muovere Spyro), audio, alcune immagini nere tra quelle salvate, qualunque cosa sulla Vita, prestazioni.
+- **Non verificato**: qualunque cosa su una Vita vera, prestazioni comprese.
 
 Comandi: `spyro/fetch.sh`, `spyro/translate.sh`, `spyro/build_spyro_linux.sh`, `spyro/run_linux.sh 30`;
 `spyro/where_linux.sh` dice dove è fermo il gioco.
@@ -92,9 +92,36 @@ xboxrecomp che gira su Vita. L'autore dichiara 57,7-60 FPS, a **500 MHz** con Ca
 **Grafica: vitaGL con il renderer di quel port**, già provato su Vita. VitaGXM (1.5.1, pochi giorni di vita, solo letto) era la
 prima scelta quando il renderer andava scritto da zero; resta l'alternativa se vitaGL risultasse il limite misurato.
 
+## La parte Vita (`spyro/vita/`)
+È il runtime di FIFA Street 2 con i file di Spyro sopra. `work/spyro/vita/tree` si ricostruisce sempre da qui.
+
+| Comando | Che cosa fa |
+| --- | --- |
+| `spyro/vita/setup.sh` | prepara `work/spyro/vita/tree` (scarica il runtime e vitaGL, applica `vita.patch`, copia `src/` e `art/`) |
+| `spyro/vita/build.sh` | produce `work/spyro/vita/build/spyroaht.vpk` |
+| `spyro/vita/save_patch.sh` | riscrive `vita.patch` dopo una modifica in `tree`. Da lanciare **prima** di `setup.sh` |
+| `spyro/vita/pc/build.sh`, `run.sh <secondi> [tasti]` | la stessa parte (controller e suono compresi) su Linux, con OpenGL |
+| `spyro/vita/vita3k.sh <secondi> [tasti]` | il VPK vero in Vita3K, con le foto dello schermo. Vuole il proprio `libshacccg.suprx` |
+
+- `mmio_undo.py` riporta il C tradotto alla forma che `postgen.py` si aspetta (annulla `mmio_calls.py`).
+- `src/input.c` e `src/sound.c` sostituiscono le funzioni XPP e DirectSound del gioco (indirizzi della versione europea). Il gioco
+  mescola da solo in cinque buffer da 8 KB. I filmati `.xmv` sono nascosti e quindi saltati.
+- Sulla console: file del disco in `ux0:data/spyroaht/`, registro in `boot.log`, impostazioni in `env.txt` (`NOME=valore`).
+- Prove senza mani: `SPYRO_PAD=900:S,1000:A,...` (lettura del pad:tasti[:durata]; `S` START, `u d l r` levetta).
+- **Vita3K dice se funziona, non quanto va veloce**: non rispetta i tempi della console.
+- **Il VPK contiene il codice tradotto del gioco: solo per il proprietario, mai nel repository o in una release.**
+
+Correzioni trovate con queste prove, tutte in `vita.patch`: mappa delle ombre presa per lo schermo; tabella delle partizioni assente
+(il gioco tornava alla dashboard); 60 Hz non dichiarati (nessuna modalità video per la versione europea); 8 GB liberi letti come
+zero a 32 bit (niente salvataggi); percorso di `Filelist.bin` nel controllo iniziale.
+
+Da sapere: circa 400-700 disegni per fotogramma nelle scene di gioco. Il 16:9 del gioco (`RECOMP_WIDESCREEN=1`) non trova una modalità
+video e si ferma all'avvio: per ora 4:3 al centro. In Vita3K la schermata dei diritti iniziale resta nera, su Linux si vede.
+
 ## Prossimi passi
-1. Portare Spyro sul runtime Vita di FIFA Street 2; primo VPK da provare sulla console.
-2. Con il terzo invio: finire il filmato e muovere Spyro in Realm 1A su Linux.
+1. Prova sulla console: avvio, `boot.log`, fotogrammi al secondo.
+2. Con quei numeri: profilo, funzioni da riscrivere, eventuale taglio di ombre e bagliore.
+3. 16:9 e suono dei filmati.
 
 ## Licenze
 In questo repository non c'è codice di spyro-aht-pc: viene scaricato in `work/`. Ciò che ne deriverà (renderer, avvio)
