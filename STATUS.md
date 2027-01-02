@@ -3,6 +3,23 @@
 Target: 30 FPS bloccati (vblank), CPU 444 MHz / GPU 166 MHz (nessun overclock; Wi-Fi e Bluetooth spenti),
 RAM ≤ 381 MiB (DMR), VMEM ≤ 112 MiB, 4 core (CapUnlocker). Rendering: Direct3D 9 sopra vitaGL.
 
+## Build 7 sulla Vita (journal dell'utente, 68.655 fotogrammi, nessun crash, gioco chiuso dall'utente)
+Foresta 1A 35 FPS mediani (Build 6: 28,8), disegno 9,1 ms (prima 32,7); mappa 27-34; Foresta 2 27-35; Foresta 3 ~34;
+Foresta 4 30; Tree Tops 1 24-36; Tree Tops 2 38. Nei tratti lenti il limite è il thread del gioco (~40 ms).
+In Tree Tops 1 il gioco esaurisce le 48 voci audio ("No sound voices free", 8.157 volte) e il mixer sale a 6,8 ms.
+
+## Build 8 (NON ancora provata sulla Vita)
+- Codice del gioco: chiamate indirette snelle (`RECOMP_LEAN_ICALL`) e ottimizzazione con i conteggi di esecuzione (PGO)
+  raccolti in Vita3K su Foresta 1, Foresta 2 e Tree Tops 1, come nel porting di ObsCure.
+- Audio: mixer NEON, ~3 volte più veloce del vecchio (qemu ARM; differenza massima 6 su 16 bit mono); il blocco
+  dell'audio non è più tenuto durante il missaggio. Effetto in Tree Tops 1 da misurare sulla Vita.
+- Registrazione dei disegni: uno stato già presente nella lista del fotogramma viene riusato, non ricopiato.
+- Diagnostica: `samples.bin` (dove passa il tempo), elenco delle voci audio quando sono esaurite.
+- Misurato in Vita3K (solo CPU del gioco, senza disegno, Build 7 e 8 insieme con gli stessi tasti):
+  Tree Tops 1 5,02 -> 3,52 ms (-30%), Foresta 2 4,61 -> 3,81 ms (-17%). Una sola prova per livello.
+- PC: 104 immagini su 104 identiche alla versione precedente (Tree Tops 1 e Foresta 2).
+- Da capire: perché le 48 voci si esauriscono (non riprodotto né su PC né in Vita3K).
+
 ## Verificato sulla Vita (journal inviati dall'utente)
 - Forest 1A, VPK prestazioni del 9 dicembre. Con `late_submit`, la mediana sale da
   12,05 a 14,6 FPS e l'attesa mediana del renderer scende da 14,9 a 0,0 ms.

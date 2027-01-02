@@ -32,7 +32,7 @@ python3 -I tools/pmw2/fix_c.py work/c/recompiled.c
 ## Installation & Running on PlayStation Vita
 Make sure ur0:data/libshacccg.suprx is extracted on your Vita via ShaRKBR33D (required for vitaGL rendering).
 
-Copy the game files from your PC installation (PMW2-1..4.dat, netdata, music, Bink) to ux0:data/pmw2/.
+Copy the game files from your PC installation (PMW2-1..4.dat, netdata, music, Bink) and work/PMW2_flat.exe (made by the steps above) to ux0:data/pmw2/.
 
 Install pmw2.vpk using VitaShell.
 

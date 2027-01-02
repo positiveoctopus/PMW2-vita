@@ -44,6 +44,23 @@ in the cloud, when it has a specific change or measurement to validate on hardwa
    Check the exact paths and options in the scripts if a step fails (this list was written from memory of the
    session; the scripts are the reference).
 
+## Build 8: counts (PGO) and tests in Vita3K
+`work/pgo/part_*.gcda` is not in the repository: without it the build works but is slower. To make it again:
+1. `PGO=gen REBUILD_GUEST=1 bash runtime/vita/build_vita.sh` -> `work/vita-pgo/pmw2.vpk` (~15 min).
+2. Unzip it in Vita3K's `ux0/app/PMW200001`; game files in `ux0/data/pmw2`, without the Bink folder (movies take the scripted
+   keys). `tools/pmw2/probe_level.py` makes a `PMW2_flat.exe` that starts on another level. In `ux0/data/pmw2/test_env.txt`:
+   ```
+   PES5_KEYS=420:RETURN:4,520:RETURN:4,620:RETURN:4,720:RETURN:4,820:RETURN:4,920:RETURN:4,1500:UP:500,1600:A:6,1700:A:6,2050:LEFT:200,2300:RIGHT:300,2650:DOWN:300,3000:UP:900
+   PMW2_STEP_US=16667
+   PMW2_END=3600
+   ```
+3. Without `ur0/data/libshacccg.suprx` nothing is drawn and the game code runs ~10x faster: right for counts and for comparing
+   the game's CPU time. With it (the owner supplied the file; never commit it) the pictures are right.
+4. `tools/pmw2/pgo_unpack.py profile.bin <folder>` for each level, `arm-vita-eabi-gcov-tool merge` two at a time into `work/pgo`,
+   then `REBUILD_GUEST=1 bash runtime/vita/build_vita.sh`. `TEST=1` afterwards gives the same game code with scripted keys.
+Vita3K+ 1.5 (github.com/nckstwrt/Vita3K-Plus) also runs the game: when extracted, link `usr/share/Vita3K/*` into `usr/bin`.
+The owner's `samples.bin` is read with `tools/pmw2/samples.py`. Times in Vita3K only compare builds; they are not Vita FPS.
+
 ## When the game stops with "ARRÊT : appel indirect vers 0xXXXXXXXX ... aucune fonction traduite"
 A function the static analysis missed. Add the address to `tools/pmw2/seeds.txt` (and `work/seeds.txt`), rerun
 the pipeline from the second `run_disasm.py`, rebuild with `REBUILD_GUEST=1`. Then commit the seeds file.
