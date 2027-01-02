@@ -1720,16 +1720,20 @@ static uint32_t rec_state(void) {
     Arena *a = &s_arena[s_rec];
     if (a->state && !(g_d3d_snapshot_dirty & D3D_DIRTY_STATE)) return a->state;
     g_d3d_snapshot_dirty &= ~D3D_DIRTY_STATE;
-    const RState *previous = (const RState *)(a->buf + a->state);
 #define STATE_FIELDS(F) \
     F(rs, g_d3d.rs) \
     F(ss, g_d3d.ss) \
     F(tss, g_d3d.tss) \
     F(viewport, g_d3d.viewport) \
     F(scissor, g_d3d.scissor)
-#define SAME(field, source) && !memcmp(previous->field, source, sizeof previous->field)
-    if (a->state STATE_FIELDS(SAME)) return a->state;
-#undef SAME
+    /* The game goes back and forth between a few states: an equal one already in this list is used again. */
+    static struct { uint32_t epoch, state, key[D3D_STATE_KEY]; } seen[64];
+    uint32_t key[D3D_STATE_KEY], n = d3d_state_key(key), hash = 0;
+    for (uint32_t i = 0; i < n; i++) hash = (hash ^ key[i]) * 0x9E3779B1u, hash ^= hash >> 15;
+    uint32_t slot = hash & 63u;
+    if (a->state && seen[slot].epoch == s_record_epoch && seen[slot].state &&
+        !memcmp(seen[slot].key, key, n * sizeof key[0]))
+        return a->state = seen[slot].state;
     ++s_state_records;
     a->state = arena_reserve(CMD_DATA, sizeof(RState)) + sizeof(CmdHdr);
     RState *state = (RState *)(a->buf + a->state);
@@ -1737,6 +1741,9 @@ static uint32_t rec_state(void) {
     STATE_FIELDS(COPY)
 #undef COPY
 #undef STATE_FIELDS
+    seen[slot].epoch = s_record_epoch;
+    seen[slot].state = a->state;
+    memcpy(seen[slot].key, key, n * sizeof key[0]);
     return a->state;
 }
 
@@ -2186,7 +2193,9 @@ static void render_thread(void *arg) {
     (void)arg;
     host_gfx_thread_attach();
 #ifdef __vita__
-    extern volatile uint64_t g_icall_count;
+    void host_port_lectures(uint64_t *ticks, uint64_t *octets, uint32_t *n);
+    uint64_t read_ticks, read_bytes;
+    uint32_t reads;
     pmw2_cpu_register_current("render_gl", PMW2_ROLE_RENDER, PMW2_CORE_USER1);
     uint32_t last_present = host_os_ticks_ms();
     uint32_t displayed_frame = 0;
@@ -2208,12 +2217,14 @@ static void render_thread(void *arg) {
                     loading_shown = 1;
                     loading_start_ms = now_ms;
                     last_loading_ms = now_ms;
-                    last_act = g_icall_count + __atomic_load_n(&g_host_load_activity, __ATOMIC_RELAXED);
+                    host_port_lectures(&read_ticks, &read_bytes, &reads);
+                    last_act = reads + __atomic_load_n(&g_host_load_activity, __ATOMIC_RELAXED);
                     last_act_ms = now_ms;
                     anim_tick = 0;
                     host_gfx_update_loading(0, 0, 1, 1);
                 } else if (loading_shown && now_ms - last_loading_ms >= 90u) {
-                    uint64_t cur_act = g_icall_count + __atomic_load_n(&g_host_load_activity, __ATOMIC_RELAXED);
+                    host_port_lectures(&read_ticks, &read_bytes, &reads);
+                    uint64_t cur_act = reads + __atomic_load_n(&g_host_load_activity, __ATOMIC_RELAXED);
                     if (cur_act != last_act) {
                         last_act = cur_act;
                         last_act_ms = now_ms;

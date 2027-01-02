@@ -148,7 +148,7 @@ def main(src, out_dir):
     for va in native:
         attrs.append(f"void host_native_{va}(void) __attribute__((weak));")
         attrs.append(f"#define sub_{va} host_native_{va}")
-    hot = HERE / "hot_functions.txt"
+    hot = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else HERE / "hot_functions.txt"
     nhot = 0
     if hot.exists():
         for l in hot.read_text(encoding="utf-8").splitlines():

@@ -46,6 +46,8 @@ static void unimplemented_import(void) {
                s_imp[s_cur_import].dll, s_imp[s_cur_import].name, ARG(0), ARG(1), ARG(2), ARG(3));
 }
 
+/* 1: calls of the import at va must keep going through recomp_lookup_kernel */
+int host_imports_traced(void) { return s_trace || !s_imp[s_cur_import].fn; }
 recomp_func_t recomp_lookup_kernel(uint32_t va) {
     if (va < SYNTH_BASE) return NULL;
     uint32_t i = (va - SYNTH_BASE) / 4u;

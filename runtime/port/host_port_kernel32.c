@@ -968,7 +968,7 @@ static void w_FileTimeToSystemTime(void) {
 /* Test build: PMW2_STEP_US=16667 gives the game a clock that advances by that much per frame, so that two
  * runs with the same input show the same pictures. Each read adds 1 us: a wait on the clock still ends. */
 uint32_t host_frame_count(void);
-#ifdef __vita__
+#if defined(__vita__) && !defined(PMW2_TEST)
 #define guest_step_us() 0u
 #else
 static uint64_t guest_step_us(void) {
@@ -1056,12 +1056,39 @@ static int routine_guest_message(const char *text) {
            strncmp(text, "play snd=", 9) == 0 ||
            strncmp(text, "Sound SND_", 10) == 0 ||
            strncmp(text, "active2DsoundCount-----", 22) == 0 ||
-           strncmp(text, "active3DsoundCount-----", 22) == 0;
+           strncmp(text, "active3DsoundCount-----", 22) == 0 ||
+           strncmp(text, "PCommitdone", 11) == 0 ||
+           strncmp(text, "playing on ", 11) == 0;
+}
+/* All 48 sound voices taken: the game says it for each sound it cannot play, about twice per frame in Tree Tops 1.
+ * Counted instead, with what holds the voices. 0xE86260: 48 entries of 0xAC bytes. */
+static int out_of_voices(const char *text) {
+    static uint32_t count, last;
+    if (strncmp(text, "Very bad - No sound", 19) != 0) return 0;
+    count++;
+    uint32_t now = host_os_ticks_ms();
+    if (last && now - last < 30000u) return 1;
+    last = now ? now : 1;
+    host_log("  sound voices all taken: %u sounds not played so far; voices (flags sound loop position):", count);
+    char line[460];      /* an entry takes at most 170 characters */
+    size_t n = 0;
+    for (uint32_t i = 0; i < 48; i++) {
+        uint32_t v = 0xE86260u + i * 0xACu;
+        if (!(MEM32(v) & 0xBu)) continue;
+        n += (size_t)snprintf(line + n, sizeof line - n, " [%u] %X %X %X %.0f,%.0f,%.0f", i, MEM32(v), MEM32(v + 4),
+                              MEM32(v + 0x94), MEMF(v + 0x3C), MEMF(v + 0x40), MEMF(v + 0x44));
+        if (n > 260u) {
+            host_log("   %s", line);
+            n = 0;
+        }
+    }
+    if (n) host_log("   %s", line);
+    return 1;
 }
 
 static void w_OutputDebugStringA(void) {
     const char *text = S(ARG(0));
-    if (s_guest_chatty_log || !routine_guest_message(text))
+    if (s_guest_chatty_log || (!routine_guest_message(text) && !out_of_voices(text)))
         host_log("  [jeu] %s", text);
     STDCALL_RET(1, 0);
 }

@@ -21,7 +21,7 @@ python3 -I tools/pe2xrecomp/x87_regs.py work/c/split
 python3 -I tools/pmw2/clear_vertex_scratch.py work/c/split
 python3 -I tools/pmw2/skip_empty_lists.py work/c/split
 python3 -I tools/pmw2/gen_patch_imports.py work/PMW2_flat.exe.imports.json work/gen/patch_imports.c
-GUESTFLAGS="-DRECOMP_FP_NEVER_PC24 $OPT -fwrapv -fno-strict-aliasing -w -include work/gen/missing_decls.h"
+GUESTFLAGS="-DRECOMP_FP_NEVER_PC24 -DRECOMP_LEAN_ICALL $OPT -fwrapv -fno-strict-aliasing -w -include work/gen/missing_decls.h"
 if [ "${REBUILD_GUEST:-0}" = "1" ] || [ ! -f $OBJ/dispatch_table.o ]; then
   echo "game code (parallel)..."
   ls work/c/split/part_*.c | xargs -P "$(nproc)" -I{} sh -c \

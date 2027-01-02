@@ -68,4 +68,6 @@ extern uint32_t g_d3d_transform_serial;
 typedef struct { uint32_t draws, prims, clears, sets, locks; } D3DFrameStats;
 extern D3DFrameStats g_d3d_frame;
 
+#define D3D_STATE_KEY 96u
+uint32_t d3d_state_key(uint32_t key[D3D_STATE_KEY]);
 #endif

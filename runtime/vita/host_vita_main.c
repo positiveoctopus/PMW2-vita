@@ -32,6 +32,10 @@ int main(void) {
     host_log("[clocks] CPU=%d MHz Bus=%d MHz GPU=%d MHz XBAR=%d MHz",
              scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
              scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
+#ifdef PMW2_TEST
+    void host_test_start(void);
+    host_test_start();
+#endif
     pmw2_cpu_init();
     return host_port_main();
 }

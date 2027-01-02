@@ -32,6 +32,28 @@ static const uint8_t k_tss_used[33] = {
 static const uint8_t k_ss_used[14] = {
     [1]=1, [2]=1, [5]=1, [6]=1, [7]=1, [11]=1
 };
+/* The state values the renderer reads (everything that raises D3D_DIRTY_STATE), side by side. */
+uint32_t d3d_state_key(uint32_t key[D3D_STATE_KEY]) {
+    static uint16_t at[D3D_STATE_KEY];
+    static uint32_t count;
+    const uint32_t *base = (const uint32_t *)&g_d3d;
+    if (!count) {
+        uint32_t n = 0;
+#define ADD(field) do { if (n == D3D_STATE_KEY) host_fatal("d3d_state_key: too many values"); \
+                        at[n++] = (uint16_t)((const uint32_t *)&(field) - base); } while (0)
+        for (int i = 0; i < 256; i++) if (k_rs_used[i]) ADD(g_d3d.rs[i]);
+        for (int s = 0; s < 2; s++) {
+            for (int i = 0; i < 33; i++) if (k_tss_used[i]) ADD(g_d3d.tss[s][i]);
+            for (int i = 0; i < 14; i++) if (k_ss_used[i]) ADD(g_d3d.ss[s][i]);
+        }
+        for (int i = 0; i < 6; i++) ADD(g_d3d.viewport[i]);
+        for (int i = 0; i < 4; i++) ADD(g_d3d.scissor[i]);
+#undef ADD
+        count = n;
+    }
+    for (uint32_t i = 0; i < count; i++) key[i] = base[at[i]];
+    return count;
+}
 D3DFrameStats g_d3d_frame;
 static uint64_t s_swap_ticks;
 static int s_gfx_ok;

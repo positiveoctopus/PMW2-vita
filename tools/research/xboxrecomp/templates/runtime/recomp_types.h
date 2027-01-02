@@ -1530,6 +1530,32 @@ extern uint32_t g_icall_fail_site;
            recomp_icall_fail_log(_va); g_esp += 4; g_eax = 0; } \
 } while(0)
 
+/* RECOMP_LEAN_ICALL: indirect calls without the call trace and counters (shared, volatile: every call wrote lines
+ * that other cores write too) and with one inlined probe of the address table instead of three lookups. Anything
+ * unusual goes through recomp_icall_slow, which keeps the checks. */
+#ifdef RECOMP_LEAN_ICALL
+typedef struct { uint32_t va; recomp_func_t fn; } RecompIcallSlot;
+extern RecompIcallSlot g_icall_tab[65536];
+recomp_func_t recomp_icall_slow(uint32_t va);
+#define RECOMP_ICALL_FIND(fn_, va_) \
+    const RecompIcallSlot *_slot = &g_icall_tab[((va_) * 2654435761u) >> 16]; \
+    recomp_func_t fn_ = __builtin_expect(_slot->va == (va_), 1) ? _slot->fn : recomp_icall_slow(va_)
+#undef RECOMP_ICALL_SAFE_AT
+#define RECOMP_ICALL_SAFE_AT(xbox_va, saved_esp, site) do { \
+    uint32_t _va = (uint32_t)(xbox_va); \
+    RECOMP_ICALL_FIND(_fn, _va); \
+    if (__builtin_expect(_fn != NULL, 1)) RECOMP_ABI_CALL(_va, _fn); \
+    else { g_icall_fail_site = (site); g_esp = (saved_esp); eax = 0; } \
+} while(0)
+#undef RECOMP_ITAIL
+#define RECOMP_ITAIL(xbox_va) do { \
+    uint32_t _va = (uint32_t)(xbox_va); \
+    RECOMP_ICALL_FIND(_fn, _va); \
+    if (__builtin_expect(_fn != NULL, 1)) RECOMP_ABI_CALL(_va, _fn); \
+    else { g_esp += 4; g_eax = 0; } \
+} while(0)
+#endif
+
 /* ================================================================
  * Register name aliases for generated code
  *

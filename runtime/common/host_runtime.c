@@ -150,7 +150,9 @@ void host_fatal(const char *fmt, ...) {
 /* Table de hachage construite au démarrage, puis seulement lue (donc sûre entre threads).
  * La recherche dichotomique coûtait une quinzaine de lectures par appel indirect. */
 #define DISPATCH_HASH_SIZE 65536u
-static struct { uint32_t va; recomp_func_t fn; } s_dhash[DISPATCH_HASH_SIZE];
+typedef struct { uint32_t va; recomp_func_t fn; } DispatchSlot;
+DispatchSlot g_icall_tab[DISPATCH_HASH_SIZE];            /* probed inline by the translated code (RECOMP_LEAN_ICALL) */
+#define s_dhash g_icall_tab
 static int s_dhash_ready;
 #define DISPATCH_SLOT(va) (((va) * 2654435761u) >> 16)
 
@@ -179,6 +181,31 @@ recomp_func_t recomp_lookup(uint32_t va) {
         if (v < va) lo = mid + 1; else hi = mid;
     }
     return NULL;
+}
+
+/* Not in its first slot: a collision, one of our own functions (added to the table on its first call: the function
+ * is written before its address, so another thread never sees half an entry), or an error. */
+int host_imports_traced(void);
+recomp_func_t recomp_icall_slow(uint32_t va) {
+    if (!RECOMP_ICALL_IS_CODE(va)) { recomp_icall_not_code_log(va); return NULL; }
+    recomp_func_t f = recomp_lookup_manual(va);
+    if (!f) f = recomp_lookup(va);
+    if (f) return f;
+    for (uint32_t k = DISPATCH_SLOT(va); s_dhash[k].fn; k = (k + 1) & (DISPATCH_HASH_SIZE - 1))
+        if (__atomic_load_n(&s_dhash[k].va, __ATOMIC_ACQUIRE) == va) return s_dhash[k].fn;
+    f = recomp_lookup_kernel(va);
+    if (!f) { recomp_icall_fail_log(va); return NULL; }
+    if (s_dhash_ready && !host_imports_traced()) {
+        static int busy;
+        if (!__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {
+            uint32_t k = DISPATCH_SLOT(va);
+            while (s_dhash[k].fn) k = (k + 1) & (DISPATCH_HASH_SIZE - 1);
+            __atomic_store_n(&s_dhash[k].fn, f, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_dhash[k].va, va, __ATOMIC_RELEASE);
+            __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+        }
+    }
+    return f;
 }
 
 recomp_func_t recomp_lookup_manual(uint32_t va) {

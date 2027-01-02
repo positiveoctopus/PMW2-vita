@@ -13,6 +13,9 @@
 #include "host_os.h"
 
 #include <math.h>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #define DS_OK                 0u
 #define DSERR_INVALIDPARAM    0x80070057u
@@ -39,6 +42,7 @@ typedef struct {
     uint32_t rate, freq;          /* fréquence d'origine, fréquence de lecture (0 = origine) */
     double pos;                   /* position de lecture, en trames */
     int playing, looping;
+    uint32_t change;              /* bumped by Play, Stop, SetCurrentPosition and a reused slot */
     int32_t volume, pan;
     float gl, gr;
     int refs;
@@ -67,14 +71,69 @@ static void update_gains(DSBuf *b) {
 
 /* ===================== Mixeur (portable) ===================== */
 
-static void read_frame(const DSBuf *b, const uint8_t *d, uint32_t f, float *l, float *r) {
-    const uint8_t *p = d + (size_t)f * (uint32_t)b->align;
-    if (b->bits == 16) {
+static inline void read_frame(const uint8_t *d, int bits, int channels, uint32_t align, uint32_t f, float *l, float *r) {
+    const uint8_t *p = d + (size_t)f * align;
+    if (bits == 16) {
         *l = (float)(int16_t)(p[0] | p[1] << 8);
-        *r = b->channels > 1 ? (float)(int16_t)(p[2] | p[3] << 8) : *l;
+        *r = channels > 1 ? (float)(int16_t)(p[2] | p[3] << 8) : *l;
     } else {
         *l = (float)(((int)p[0] - 128) << 8);
-        *r = b->channels > 1 ? (float)(((int)p[1] - 128) << 8) : *l;
+        *r = channels > 1 ? (float)(((int)p[1] - 128) << 8) : *l;
+    }
+}
+
+/* Adds n frames read from d, all of them with a next frame to blend with. frac and step: 16.16. */
+static void mix_run(float *acc, const uint8_t *d, int bits, int channels, uint32_t align,
+                    uint32_t frac, uint32_t step, uint32_t n, float gl, float gr) {
+    uint32_t pos = frac, k = 0;
+#if defined(__ARM_NEON)
+    /* The fraction is also followed in NEON: moving it from there to the ARM registers would stall. */
+    const float32x4_t scale = vdupq_n_f32(1.0f / 65536.0f);
+    const uint32x4_t low = vdupq_n_u32(0xFFFFu);
+    if (bits == 16 && channels == 1 && align == 2) {
+        const uint32_t first[4] = { frac, frac + step, frac + 2 * step, frac + 3 * step };
+        uint32x4_t phase = vld1q_u32(first);
+        const uint32x4_t advance = vdupq_n_u32(4 * step);
+        const float32x4x2_t gain = { { vdupq_n_f32(gl), vdupq_n_f32(gr) } };
+        for (; k + 4 <= n; k += 4, acc += 8) {
+            int32x4_t w = vdupq_n_s32(0);                     /* this sample and the next, for four frames */
+            w = vld1q_lane_s32((const int32_t *)(const void *)(d + (size_t)(pos >> 16) * 2u), w, 0); pos += step;
+            w = vld1q_lane_s32((const int32_t *)(const void *)(d + (size_t)(pos >> 16) * 2u), w, 1); pos += step;
+            w = vld1q_lane_s32((const int32_t *)(const void *)(d + (size_t)(pos >> 16) * 2u), w, 2); pos += step;
+            w = vld1q_lane_s32((const int32_t *)(const void *)(d + (size_t)(pos >> 16) * 2u), w, 3); pos += step;
+            float32x4_t a = vcvtq_f32_s32(vshrq_n_s32(vshlq_n_s32(w, 16), 16)), b = vcvtq_f32_s32(vshrq_n_s32(w, 16));
+            float32x4_t t = vmulq_f32(vcvtq_f32_u32(vandq_u32(phase, low)), scale);
+            float32x4_t v = vmlaq_f32(a, vsubq_f32(b, a), t);
+            float32x4x2_t o = vld2q_f32(acc);
+            o.val[0] = vmlaq_f32(o.val[0], v, gain.val[0]);
+            o.val[1] = vmlaq_f32(o.val[1], v, gain.val[1]);
+            vst2q_f32(acc, o);
+            phase = vaddq_u32(phase, advance);
+        }
+    } else if (bits == 16 && channels == 2 && align == 4) {
+        const uint32_t first[4] = { frac, frac, frac + step, frac + step };
+        uint32x4_t phase = vld1q_u32(first);
+        const uint32x4_t advance = vdupq_n_u32(2 * step);
+        const float gains[4] = { gl, gr, gl, gr };
+        const float32x4_t gain = vld1q_f32(gains);
+        for (; k + 2 <= n; k += 2, acc += 4) {
+            int16x4_t p = vld1_s16((const int16_t *)(const void *)(d + (size_t)(pos >> 16) * 4u)); pos += step;
+            int16x4_t q = vld1_s16((const int16_t *)(const void *)(d + (size_t)(pos >> 16) * 4u)); pos += step;
+            int32x2x2_t z = vtrn_s32(vreinterpret_s32_s16(p), vreinterpret_s32_s16(q));
+            float32x4_t a = vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_s32(z.val[0])));
+            float32x4_t b = vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_s32(z.val[1])));
+            float32x4_t t = vmulq_f32(vcvtq_f32_u32(vandq_u32(phase, low)), scale);
+            vst1q_f32(acc, vmlaq_f32(vld1q_f32(acc), vmlaq_f32(a, vsubq_f32(b, a), t), gain));
+            phase = vaddq_u32(phase, advance);
+        }
+    }
+#endif
+    for (; k < n; k++, acc += 2, pos += step) {
+        float l0, r0, l1, r1, t = (float)(pos & 0xFFFFu) * (1.0f / 65536.0f);
+        read_frame(d, bits, channels, align, pos >> 16, &l0, &r0);
+        read_frame(d, bits, channels, align, (pos >> 16) + 1u, &l1, &r1);
+        acc[0] += (l0 + (l1 - l0) * t) * gl;
+        acc[1] += (r0 + (r1 - r0) * t) * gr;
     }
 }
 
@@ -86,8 +145,66 @@ static int crossed(uint32_t from, uint32_t to, uint32_t off, int wrapped) {
 /* Optional extra source added to every mixed block (PMW2: the sound of its movies). */
 void (*g_host_audio_extra)(float *acc, int frames, int out_rate);
 
+/* What one block needs of a playing buffer, copied under the lock. */
+typedef struct {
+    int index, channels, bits, looping, stopped, wrapped;
+    uint32_t data, nframes, align, change, from;
+    int *data_refs;
+    double pos, step;
+    float gl, gr;
+} Voice;
+
+static void release_data(uint32_t data, int *refs) {
+    if (refs && --*refs == 0) { host_free(data); free(refs); }
+}
+
+static void mix_voice(Voice *v, float *acc, int frames) {
+    const uint8_t *d = (const uint8_t *)G2H(v->data);
+    double pos = v->pos;
+    int audible = v->gl > 2e-5f || v->gr > 2e-5f;        /* under -94 dB: less than one step of the output */
+    uint32_t step = (uint32_t)(v->step * 65536.0 + 0.5);
+    for (int k = 0; k < frames;) {
+        uint32_t f0 = (uint32_t)pos, n = 0;
+        if (f0 + 1 < v->nframes) {                       /* as far as there is a next frame to blend with */
+            n = (uint32_t)(frames - k);
+            double room = ((double)(v->nframes - 1) - pos) / v->step;
+            if (room < (double)n) n = (uint32_t)room;
+            if (n > 256u) n = 256u;                      /* keeps the 16.16 position within 0.002 frames */
+        }
+        if (n) {
+            if (audible)
+                mix_run(acc + 2 * k, d + (size_t)f0 * v->align, v->bits, v->channels, v->align,
+                        (uint32_t)((pos - f0) * 65536.0), step, n, v->gl, v->gr);
+            pos += v->step * n;
+            k += (int)n;
+        } else {                                         /* the last frame: blends with the first one, or with itself */
+            if (audible) {
+                uint32_t f1 = f0 + 1 < v->nframes ? f0 + 1 : v->looping ? 0 : f0;
+                float t = (float)(pos - f0), l0, r0, l1, r1;
+                read_frame(d, v->bits, v->channels, v->align, f0, &l0, &r0);
+                read_frame(d, v->bits, v->channels, v->align, f1, &l1, &r1);
+                acc[2 * k] += (l0 + (l1 - l0) * t) * v->gl;
+                acc[2 * k + 1] += (r0 + (r1 - r0) * t) * v->gr;
+            }
+            pos += v->step;
+            k++;
+        }
+        if (pos >= v->nframes) {
+            if (!v->looping) { pos = 0; v->stopped = 1; break; }
+            pos -= v->nframes;
+            if (pos >= v->nframes) pos = fmod(pos, v->nframes);
+            v->wrapped = 1;
+        }
+    }
+    v->pos = pos;
+}
+
+/* The game waits for this lock in Play, Stop, Release and GetCurrentPosition: it is held only to copy the list of
+ * playing buffers and to store their new positions, not while mixing (up to 14 ms on the Vita with 48 voices). */
 void host_audio_mix(int16_t *out, int frames, int out_rate) {
     static float acc[8192 * 2];
+    static Voice voices[MAX_BUFS];
+    int n = 0;
     if (frames > 8192) frames = 8192;
     memset(acc, 0, (size_t)frames * 2 * sizeof(float));
     if (s_ready) {
@@ -95,37 +212,35 @@ void host_audio_mix(int16_t *out, int frames, int out_rate) {
         for (int i = 0; i < MAX_BUFS; i++) {
             DSBuf *b = &s_buf[i];
             if (!b->used || b->primary || !b->playing || !b->data || !b->align) continue;
-            const uint8_t *d = (const uint8_t *)G2H(b->data);
             uint32_t nframes = b->size / (uint32_t)b->align;
             if (!nframes) continue;
-            double step = (double)(b->freq ? b->freq : b->rate) / (double)out_rate;
-            double pos = b->pos;
-            uint32_t from = (uint32_t)pos * (uint32_t)b->align;
-            int wrapped = 0, stopped = 0;
-            for (int k = 0; k < frames; k++) {
-                uint32_t f0 = (uint32_t)pos;
-                uint32_t f1 = f0 + 1 < nframes ? f0 + 1 : (b->looping ? 0 : f0);
-                float t = (float)(pos - f0), l0, r0, l1, r1;
-                read_frame(b, d, f0, &l0, &r0);
-                read_frame(b, d, f1, &l1, &r1);
-                acc[2 * k] += (l0 + (l1 - l0) * t) * b->gl;
-                acc[2 * k + 1] += (r0 + (r1 - r0) * t) * b->gr;
-                pos += step;
-                if (pos >= nframes) {
-                    if (b->looping) { pos -= nframes; wrapped = 1; }
-                    else { pos = 0; b->playing = 0; stopped = 1; break; }
+            voices[n++] = (Voice){ .index = i, .channels = b->channels, .bits = b->bits, .looping = b->looping,
+                .data = b->data, .nframes = nframes, .align = (uint32_t)b->align, .change = b->change,
+                .from = (uint32_t)b->pos * (uint32_t)b->align, .data_refs = b->data_refs, .pos = b->pos,
+                .step = (double)(b->freq ? b->freq : b->rate) / (double)out_rate, .gl = b->gl, .gr = b->gr };
+            if (b->data_refs) ++*b->data_refs;            /* Release cannot free what is being read */
+        }
+        host_lock_leave(s_lock);
+        for (int i = 0; i < n; i++)
+            if (voices[i].step > 0) mix_voice(&voices[i], acc, frames);
+        host_lock_enter(s_lock);
+        for (int i = 0; i < n; i++) {
+            const Voice *v = &voices[i];
+            DSBuf *b = &s_buf[v->index];
+            if (b->used && b->change == v->change) {      /* not stopped, moved or restarted meanwhile */
+                uint32_t to = (uint32_t)v->pos * v->align;
+                b->pos = v->pos;
+                if (v->stopped) b->playing = 0;
+                b->n_mixed_blocks++;
+                for (int k = 0; k < b->nnotify; k++) {
+                    uint32_t off = b->notify[k].off;
+                    if (off == DSBPN_OFFSETSTOP ? v->stopped : crossed(v->from, to, off, v->wrapped)) {
+                        host_sound_signal(b->notify[k].ev);
+                        b->n_notify_fired++;
+                    }
                 }
             }
-            uint32_t to = (uint32_t)pos * (uint32_t)b->align;
-            for (int n = 0; n < b->nnotify; n++) {
-                uint32_t off = b->notify[n].off;
-                if ((off == DSBPN_OFFSETSTOP && stopped) || (off != DSBPN_OFFSETSTOP && crossed(from, to, off, wrapped))) {
-                    host_sound_signal(b->notify[n].ev);
-                    b->n_notify_fired++;
-                }
-            }
-            b->pos = pos;
-            b->n_mixed_blocks++;
+            release_data(v->data, v->data_refs);
         }
         host_lock_leave(s_lock);
     }
@@ -162,8 +277,10 @@ static void sb_Release(void) {
     int r = --b->refs;
     if (r <= 0) {
         b->playing = 0;
-        if (b->data_refs && --*b->data_refs == 0) { host_free(b->data); free(b->data_refs); }
+        release_data(b->data, b->data_refs);
+        uint32_t change = b->change + 1u;
         memset(b, 0, sizeof *b);
+        b->change = change;
         r = 0;
     }
     host_lock_leave(s_lock);
@@ -246,6 +363,7 @@ static void sb_Play(void) {
     host_lock_enter(s_lock);
     DSBuf *b = BUF(ARG(0));
     b->playing = 1;
+    b->change++;
     b->looping = (ARG(3) & DSBPLAY_LOOPING) != 0;
     b->n_play++; b->play_flags_seen |= ARG(3);
     host_lock_leave(s_lock);
@@ -255,6 +373,7 @@ static void sb_SetCurrentPosition(void) {
     host_lock_enter(s_lock);
     DSBuf *b = BUF(ARG(0));
     b->n_setpos++;
+    b->change++;
     if (b->align && b->size) b->pos = (double)((ARG(1) % b->size) / (uint32_t)b->align);
     host_lock_leave(s_lock);
     STDCALL_RET(2, DS_OK);
@@ -262,10 +381,10 @@ static void sb_SetCurrentPosition(void) {
 static void sb_SetFormat(void) { STDCALL_RET(2, DS_OK); }
 static void sb_SetVolume(void) {
     DSBuf *b = BUF(ARG(0));
-    b->volume = (int32_t)ARG(1);
-    if (b->volume > 0) b->volume = 0;
-    if (b->volume < -10000) b->volume = -10000;
-    update_gains(b);
+    int32_t volume = (int32_t)ARG(1);
+    if (volume > 0) volume = 0;
+    if (volume < -10000) volume = -10000;
+    if (volume != b->volume) { b->volume = volume; update_gains(b); }   /* the game repeats it every frame */
     STDCALL_RET(2, DS_OK);
 }
 static void sb_SetPan(void) {
@@ -282,6 +401,7 @@ static void sb_Stop(void) {
     DSBuf *b = BUF(ARG(0));
     int was = b->playing;
     b->playing = 0;
+    b->change++;
     b->n_stop++;
     if (was) for (int n = 0; n < b->nnotify; n++) if (b->notify[n].off == DSBPN_OFFSETSTOP) host_sound_signal(b->notify[n].ev);
     host_lock_leave(s_lock);
@@ -373,7 +493,9 @@ static void ds_CreateSoundBuffer(void) {
     int i = alloc_slot();
     if (i < 0) { host_lock_leave(s_lock); MEM32(pp) = 0; STDCALL_RET(4, DSERR_OUTOFMEMORY); return; }
     DSBuf *b = &s_buf[i];
+    uint32_t change = b->change + 1u;
     memset(b, 0, sizeof *b);
+    b->change = change;
     b->used = 1;
     b->refs = 1;
     b->primary = (flags & DSBCAPS_PRIMARYBUFFER) != 0;
@@ -418,7 +540,9 @@ static void ds_DuplicateSoundBuffer(void) {
     int i = alloc_slot();
     if (i < 0) { host_lock_leave(s_lock); MEM32(ARG(2)) = 0; STDCALL_RET(3, DSERR_OUTOFMEMORY); return; }
     DSBuf *b = &s_buf[i];
+    uint32_t change = b->change + 1u;
     *b = *src;
+    b->change = change;
     b->refs = 1; b->playing = 0; b->pos = 0; b->nnotify = 0;
     if (b->data_refs) ++*b->data_refs;
     host_lock_leave(s_lock);
